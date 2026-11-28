@@ -7,7 +7,7 @@
 import path from 'path';
 import crypto from 'crypto';
 import { logger } from './logger.js';
-import { shellQuote, safeInteger } from './shell-quote.js';
+import { shellQuote, safeInteger, positional, databaseName } from './shell-quote.js';
 import { guardedDump, guardedFeed, mongoArchivePath } from './dump-guard.js';
 
 // Backup types
@@ -35,7 +35,7 @@ export function generateBackupId(type, name) {
  * Get backup metadata file path
  */
 export function getBackupMetadataPath(backupId, backupDir = DEFAULT_BACKUP_DIR) {
-  return path.join(backupDir, `${backupId}.meta.json`);
+  return path.join(positional(backupDir, 'backupDir'), `${backupId}.meta.json`);
 }
 
 /**
@@ -81,14 +81,14 @@ export function buildReadMetadataCommand(backupId, backupDir = DEFAULT_BACKUP_DI
  * @returns {string}
  */
 export function buildEnsureBackupDirCommand(backupDir = DEFAULT_BACKUP_DIR) {
-  return `mkdir -p ${shellQuote(backupDir)}`;
+  return `mkdir -p ${shellQuote(positional(backupDir, 'backupDir'))}`;
 }
 
 /**
  * Get backup file path
  */
 export function getBackupFilePath(backupId, backupDir = DEFAULT_BACKUP_DIR, extension = '.gz') {
-  return path.join(backupDir, `${backupId}${extension}`);
+  return path.join(positional(backupDir, 'backupDir'), `${backupId}${extension}`);
 }
 
 /**
@@ -131,7 +131,7 @@ export function buildMySQLDumpCommand(options) {
   command += ' --routines --triggers';
 
   // Database name
-  command += ` ${shellQuote(database)}`;
+  command += ` ${shellQuote(databaseName(database, 'database', 'mysql'))}`;
 
   // Output handling
   // A producer that fails must fail the whole command and leave no file: see dump-guard.js.
@@ -169,7 +169,7 @@ export function buildPostgreSQLDumpCommand(options) {
   command += ' --format=custom --clean --if-exists';
 
   // Database name
-  command += ` ${shellQuote(database)}`;
+  command += ` ${shellQuote(databaseName(database, 'database', 'postgresql'))}`;
 
   // Output handling
   // A producer that fails must fail the whole command and leave no file: see dump-guard.js.
@@ -201,8 +201,8 @@ export function buildMongoDBDumpCommand(options) {
   // Database selection
   if (database) command += ` --db ${shellQuote(database)}`;
 
-  // Output directory
-  command += ` --out ${shellQuote(outputDir)}`;
+  // Output directory (also read positionally by the commands that follow)
+  command += ` --out ${shellQuote(positional(outputDir, 'outputDir'))}`;
 
   // Compress the output directory
   if (compress) {
@@ -249,7 +249,7 @@ export function buildFilesBackupCommand(options) {
   }
 
   // Paths to backup
-  command += ` ${paths.map(p => shellQuote(p)).join(' ')}`;
+  command += ` ${paths.map(p => shellQuote(positional(p, 'path'))).join(' ')}`;
 
   return command;
 }
@@ -293,11 +293,11 @@ function buildMySQLRestoreCommand(backupFile, options) {
   if (password) command += ` -p${shellQuote(password)}`;
   if (host) command += ` -h ${shellQuote(host)}`;
   if (port) command += ` -P ${safeInteger(port, 3306)}`;
-  if (database) command += ` ${shellQuote(database)}`;
+  if (database) command += ` ${shellQuote(databaseName(database, 'database', 'mysql'))}`;
 
   // A gzip file is verified whole before mysql reads a byte of it (dump-guard.js).
   if (backupFile.endsWith('.gz')) return guardedFeed(backupFile, command);
-  return `cat ${shellQuote(backupFile)} | ${command}`;
+  return `cat ${shellQuote(positional(backupFile, 'backupFile'))} | ${command}`;
 }
 
 /**
@@ -323,14 +323,14 @@ function buildPostgreSQLRestoreCommand(backupFile, options) {
   if (user) command += ` -U ${shellQuote(user)}`;
   if (host) command += ` -h ${shellQuote(host)}`;
   if (port) command += ` -p ${safeInteger(port, 5432)}`;
-  if (database) command += ` -d ${shellQuote(database)}`;
+  if (database) command += ` -d ${shellQuote(databaseName(database, 'database', 'postgresql'))}`;
 
   // Restore options
   command += ' --clean --if-exists';
 
   // Handle compressed files
   if (backupFile.endsWith('.gz')) return guardedFeed(backupFile, command);
-  command += ` ${shellQuote(backupFile)}`;
+  command += ` ${shellQuote(positional(backupFile, 'backupFile'))}`;
 
   return command;
 }
@@ -352,6 +352,7 @@ function buildMongoDBRestoreCommand(backupFile, options) {
   // Extract if compressed
   if (backupFile.endsWith('.tar.gz')) {
     const extractDir = backupFile.replace('.tar.gz', '');
+    positional(backupFile, 'backupFile');
     command = `tar -xzf ${shellQuote(backupFile)} -C "$(dirname ${shellQuote(backupFile)})" && `;
     command += 'mongorestore';
 
@@ -361,7 +362,7 @@ function buildMongoDBRestoreCommand(backupFile, options) {
     if (user) command += ` --username ${shellQuote(user)}`;
     if (password) command += ` --password ${shellQuote(password)}`;
 
-    command += ` ${shellQuote(extractDir)}`;
+    command += ` ${shellQuote(positional(extractDir, 'backupFile'))}`;
     command += ` && rm -rf ${shellQuote(extractDir)}`;
   } else {
     command = 'mongorestore';
@@ -370,7 +371,7 @@ function buildMongoDBRestoreCommand(backupFile, options) {
     if (port) command += ` --port ${safeInteger(port, 27017)}`;
     if (user) command += ` --username ${shellQuote(user)}`;
     if (password) command += ` --password ${shellQuote(password)}`;
-    command += ` ${shellQuote(backupFile)}`;
+    command += ` ${shellQuote(positional(backupFile, 'backupFile'))}`;
   }
 
   return command;
@@ -431,7 +432,7 @@ export function buildSaveMetadataCommand(metadata, metadataPath) {
  * Build command to list backups from remote server
  */
 export function buildListBackupsCommand(backupDir = DEFAULT_BACKUP_DIR, type = null) {
-  let command = `find ${shellQuote(backupDir)} -name '*.meta.json' -type f`;
+  let command = `find ${shellQuote(positional(backupDir, 'backupDir'))} -name '*.meta.json' -type f`;
 
   if (type) {
     command += ` | grep ${shellQuote(`${type}_`)}`;
@@ -472,7 +473,7 @@ export function parseBackupsList(output) {
  */
 export function buildCleanupCommand(backupDir = DEFAULT_BACKUP_DIR, retentionDays = 7) {
   // Find backup files older than retention period and delete them
-  return `find ${shellQuote(backupDir)} -name '*_*_*' -type f -mtime +${safeInteger(retentionDays, 7)} -delete`;
+  return `find ${shellQuote(positional(backupDir, 'backupDir'))} -name '*_*_*' -type f -mtime +${safeInteger(retentionDays, 7)} -delete`;
 }
 
 /**

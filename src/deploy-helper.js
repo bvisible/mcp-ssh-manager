@@ -1,6 +1,6 @@
 import path from 'path';
 import crypto from 'crypto';
-import { shellQuote } from './shell-quote.js';
+import { shellQuote, positional } from './shell-quote.js';
 
 /**
  * Deploy helper functions for secure file deployment
@@ -39,7 +39,7 @@ export function buildDeploymentStrategy(remotePath, options = {}) {
 
   // Every value below reaches the remote shell. Up to 3.8.5 the path sat in
   // double quotes, where $(…) still runs, and owner and permissions were bare.
-  const target = shellQuote(remotePath);
+  const target = shellQuote(positional(remotePath, 'remotePath'));
 
   // Step 1: Backup existing file if requested
   if (backup) {
@@ -83,7 +83,7 @@ export function buildDeploymentStrategy(remotePath, options = {}) {
   if (owner) {
     strategy.steps.push(withSudoStdin({
       type: 'chown',
-      command: `${sudoPrefix}chown ${shellQuote(owner)} ${target}`
+      command: `${sudoPrefix}chown -- ${shellQuote(owner)} ${target}`
     }));
   }
 
@@ -91,7 +91,7 @@ export function buildDeploymentStrategy(remotePath, options = {}) {
   if (permissions) {
     strategy.steps.push(withSudoStdin({
       type: 'chmod',
-      command: `${sudoPrefix}chmod ${shellQuote(permissions)} ${target}`
+      command: `${sudoPrefix}chmod -- ${shellQuote(permissions)} ${target}`
     }));
   }
 

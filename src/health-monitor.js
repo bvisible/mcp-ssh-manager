@@ -4,7 +4,7 @@
  */
 
 import { logger } from './logger.js';
-import { shellQuote, safeInteger } from './shell-quote.js';
+import { shellQuote, safeInteger, positional } from './shell-quote.js';
 
 // Health status levels
 export const HEALTH_STATUS = {
@@ -177,7 +177,7 @@ export function buildServiceStatusCommand(serviceName) {
   // serviceName is a tool argument: resolveServiceName returns non-aliases
   // unchanged, so it reaches the shell as-is. Quoting every occurrence is what
   // stops `nginx; id > /tmp/pwned` from executing (GHSA-m793-whw6-f537).
-  const name = shellQuote(serviceName);
+  const name = shellQuote(positional(serviceName, 'serviceName'));
   // Try systemd first, fallback to sysv
   return `
     if command -v systemctl >/dev/null 2>&1; then
@@ -230,7 +230,7 @@ export function buildProcessListCommand(options = {}) {
   let command = `ps aux --sort=${sortFlag === '-c' ? '-pcpu' : '-pmem'} | head -n ${safeInteger(limit, 20) + 1}`;
 
   if (filter) {
-    command += ` | grep -i ${shellQuote(filter)}`;
+    command += ` | grep -i -e ${shellQuote(filter)}`;
   }
 
   // Format output as JSON-like structure

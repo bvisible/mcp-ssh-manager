@@ -28,6 +28,66 @@ export function shellQuote(value) {
   return SQ + String(value).replace(/'/g, SQ + '\\' + SQ + SQ) + SQ;
 }
 
+// A control character (NUL, newline, tab, escape...) has no place in a name or a path.
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
+
+/**
+ * A caller-controlled word that goes into a command as an argument, without
+ * letting the program read it as an option.
+ *
+ * shellQuote() keeps the SHELL from interpreting a value; it cannot keep the
+ * PROGRAM from doing so: `'--execute=DROP TABLE t'` is one perfectly quoted word
+ * and mysql still takes it for its --execute option, which makes it ignore
+ * stdin, where the read-only transaction travels (GHSA-mwc5-p6j7-hh4q).
+ * `--init-command`, `--host`, tar's `--checkpoint-action` and the like reach the
+ * same way. A name that starts with "-" can never be selected positionally
+ * anyway, so refusing it costs a legitimate caller nothing; a relative path
+ * written `./-name` is fine.
+ *
+ * Use it on every positional argument built from a tool argument, and quote
+ * the result: `shellQuote(positional(database, 'database'))`.
+ *
+ * @param {any} value - The value the caller supplied
+ * @param {string} [label] - What it is, for the error message
+ * @returns {string} The value as text, unchanged
+ */
+export function positional(value, label = 'value') {
+  const text = String(value ?? '');
+  if (text.startsWith('-')) {
+    throw new Error(`${label} must not start with "-": the command it goes to would read it as an option (a relative path can be written ./name)`);
+  }
+  if (CONTROL_CHARACTERS.test(text)) {
+    throw new Error(`${label} must not contain control characters`);
+  }
+  return text;
+}
+
+/**
+ * A database name, checked like positional() and, where the client reads more
+ * than a name from that word, for what it must not carry.
+ *
+ * psql and pg_dump take a value with "=" or a postgres:// prefix for a whole
+ * connection string, and the mongo shell reads host/name and host:port/name:
+ * either way the word could send the connection, and the password with it,
+ * somewhere else.
+ *
+ * @param {any} value - The name the caller supplied
+ * @param {string} [label] - What it is, for the error message
+ * @param {'mysql'|'postgresql'|'mongodb'} [engine] - Which client reads it
+ * @returns {string} The name as text, unchanged
+ */
+export function databaseName(value, label = 'database', engine = 'mysql') {
+  const text = positional(value, label);
+  if (engine === 'postgresql' && (text.includes('=') || /^postgres(?:ql)?:\/\//i.test(text))) {
+    throw new Error(`${label} must be a database name, not a connection string`);
+  }
+  if (engine === 'mongodb' && /[/:]/.test(text)) {
+    throw new Error(`${label} must be a database name, not a host or a connection string`);
+  }
+  return text;
+}
+
 /** Quote a POSIX path while preserving the documented ~/ home shorthand. */
 export function shellPath(value) {
   const text = String(value);

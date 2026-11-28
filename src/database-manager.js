@@ -12,7 +12,7 @@ export const DB_TYPES = {
 
 // A single quote character as a constant, so shellQuote()'s escaping stays
 // readable under the repo's single-quote lint style.
-import { shellQuote } from './shell-quote.js';
+import { shellQuote, positional, databaseName } from './shell-quote.js';
 import { guardedDump, guardedFeed, mongoArchivePath } from './dump-guard.js';
 export { shellQuote, mongoArchivePath };
 
@@ -39,10 +39,10 @@ export function buildMySQLDumpCommand(options) {
   if (port) command += ` -P ${shellQuote(port)}`;
 
   command += ' --single-transaction --routines --triggers';
-  command += ` ${shellQuote(database)}`;
+  command += ` ${shellQuote(databaseName(database, 'database', 'mysql'))}`;
 
   if (tables && Array.isArray(tables)) {
-    command += ` ${tables.map(shellQuote).join(' ')}`;
+    command += ` ${tables.map(table => shellQuote(positional(table, 'table'))).join(' ')}`;
   }
 
   // A producer that fails must fail the whole command and leave no file: see dump-guard.js.
@@ -81,7 +81,7 @@ export function buildPostgreSQLDumpCommand(options) {
     }
   }
 
-  command += ` ${shellQuote(database)}`;
+  command += ` ${shellQuote(databaseName(database, 'database', 'postgresql'))}`;
 
   // A producer that fails must fail the whole command and leave no file: see dump-guard.js.
   return guardedDump(command, outputFile, compress);
@@ -143,11 +143,11 @@ export function buildMySQLImportCommand(options) {
   if (password) command += ` -p${shellQuote(password)}`;
   if (host) command += ` -h ${shellQuote(host)}`;
   if (port) command += ` -P ${shellQuote(port)}`;
-  command += ` ${shellQuote(database)}`;
+  command += ` ${shellQuote(databaseName(database, 'database', 'mysql'))}`;
 
   // A gzip file is verified whole before mysql reads a byte of it (dump-guard.js).
   if (inputFile.endsWith('.gz')) return guardedFeed(inputFile, command);
-  return `cat ${shellQuote(inputFile)} | ${command}`;
+  return `cat ${shellQuote(positional(inputFile, 'inputFile'))} | ${command}`;
 }
 
 /**
@@ -173,10 +173,10 @@ export function buildPostgreSQLImportCommand(options) {
   if (host) command += ` -h ${shellQuote(host)}`;
   if (port) command += ` -p ${shellQuote(port)}`;
   command += ' --clean --if-exists';
-  command += ` -d ${shellQuote(database)}`;
+  command += ` -d ${shellQuote(databaseName(database, 'database', 'postgresql'))}`;
 
   if (inputFile.endsWith('.gz')) return guardedFeed(inputFile, command);
-  command += ` ${shellQuote(inputFile)}`;
+  command += ` ${shellQuote(positional(inputFile, 'inputFile'))}`;
 
   return command;
 }
@@ -198,6 +198,7 @@ export function buildMongoDBRestoreCommand(options) {
 
   if (inputPath.endsWith('.tar.gz')) {
     const extractDir = inputPath.replace('.tar.gz', '');
+    positional(inputPath, 'inputPath');
     command = `tar -xzf ${shellQuote(inputPath)} -C "$(dirname ${shellQuote(inputPath)})" && `;
     command += 'mongorestore';
     if (drop) command += ' --drop';
@@ -205,7 +206,7 @@ export function buildMongoDBRestoreCommand(options) {
     if (port) command += ` --port ${shellQuote(port)}`;
     if (user) command += ` --username ${shellQuote(user)}`;
     if (password) command += ` --password ${shellQuote(password)}`;
-    command += ` ${shellQuote(extractDir)}`;
+    command += ` ${shellQuote(positional(extractDir, 'inputPath'))}`;
     command += ` && rm -rf ${shellQuote(extractDir)}`;
   } else {
     command = 'mongorestore';
@@ -214,7 +215,7 @@ export function buildMongoDBRestoreCommand(options) {
     if (port) command += ` --port ${shellQuote(port)}`;
     if (user) command += ` --username ${shellQuote(user)}`;
     if (password) command += ` --password ${shellQuote(password)}`;
-    command += ` ${shellQuote(inputPath)}`;
+    command += ` ${shellQuote(positional(inputPath, 'inputPath'))}`;
   }
 
   return command;
@@ -250,7 +251,7 @@ export function buildMySQLListTablesCommand(options) {
   // Pass the database as a shell-quoted positional argument instead of
   // interpolating it into the -e SQL, so the name can inject neither the
   // shell nor the SQL (a crafted USE clause).
-  command += ` ${shellQuote(database)} -e "SHOW TABLES;" | tail -n +2`;
+  command += ` ${shellQuote(databaseName(database, 'database', 'mysql'))} -e "SHOW TABLES;" | tail -n +2`;
 
   return command;
 }
@@ -290,7 +291,7 @@ export function buildPostgreSQLListTablesCommand(options) {
   if (user) command += ` -U ${shellQuote(user)}`;
   if (host) command += ` -h ${shellQuote(host)}`;
   if (port) command += ` -p ${shellQuote(port)}`;
-  command += ` -d ${shellQuote(database)}`;
+  command += ` -d ${shellQuote(databaseName(database, 'database', 'postgresql'))}`;
   command += ' -t -c "SELECT tablename FROM pg_tables WHERE schemaname = \'public\';" | sed \'/^$/d\' | sed \'s/^[ \\t]*//\'';
 
   return command;
@@ -323,7 +324,7 @@ export function buildMongoDBListCollectionsCommand(options) {
   if (port) command += ` --port ${shellQuote(port)}`;
   if (user) command += ` --username ${shellQuote(user)}`;
   if (password) command += ` --password ${shellQuote(password)}`;
-  command += ` ${shellQuote(database)}`;
+  command += ` ${shellQuote(databaseName(database, 'database', 'mongodb'))}`;
   command += ' --quiet --eval "db.getCollectionNames().forEach(function(c){print(c)})"';
 
   return command;
@@ -383,7 +384,7 @@ export function buildMySQLQueryCommand(options) {
   if (password) command += ` -p${shellQuote(password)}`;
   if (host) command += ` -h ${shellQuote(host)}`;
   if (port) command += ` -P ${shellQuote(port)}`;
-  command += ` ${shellQuote(database)}`;
+  command += ` ${shellQuote(databaseName(database, 'database', 'mysql'))}`;
 
   // Feed the SQL via stdin (quoted heredoc) so the remote shell never parses it —
   // backtick-quoted identifiers and `$` survive intact, and query text cannot inject
@@ -421,7 +422,7 @@ export function buildPostgreSQLQueryCommand(options) {
   if (user) command += ` -U ${shellQuote(user)}`;
   if (host) command += ` -h ${shellQuote(host)}`;
   if (port) command += ` -p ${shellQuote(port)}`;
-  command += ` -d ${shellQuote(database)}`;
+  command += ` -d ${shellQuote(databaseName(database, 'database', 'postgresql'))}`;
   // Each statement is a single-quoted `-c` argument, never psql's input. psql runs
   // the backslash commands of a script it reads (`\!` runs a shell command, `\o |cmd`
   // pipes to one) wherever they appear, so a query fed on stdin could leave the
@@ -448,7 +449,7 @@ export function buildMongoDBQueryCommand(options) {
   if (port) command += ` --port ${shellQuote(port)}`;
   if (user) command += ` --username ${shellQuote(user)}`;
   if (password) command += ` --password ${shellQuote(password)}`;
-  command += ` ${shellQuote(database)}`;
+  command += ` ${shellQuote(databaseName(database, 'database', 'mongodb'))}`;
   // Feed the JS script via stdin (quoted heredoc) instead of `--eval "..."` so the
   // remote shell never expands backticks/`$` in the query. See buildHeredoc and issue #44.
   //

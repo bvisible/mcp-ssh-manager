@@ -157,7 +157,7 @@ import { loadToolConfig, isToolEnabled } from './tool-config-manager.js';
 import { evaluatePolicy } from './policy.js';
 import { buildBackgroundCommand, parseBackgroundStart } from './background-job.js';
 import { needsApproval, isControlPlaneListening, requestDecision, buildRequest, isApprovalExempt, isReadOnlyAction, HANDLER_GATED_TOOLS } from './approval.js';
-import { shellQuote, shellPath, safeInteger, withRemoteTimeout } from './shell-quote.js';
+import { shellQuote, shellPath, safeInteger, withRemoteTimeout, positional, databaseName } from './shell-quote.js';
 import { openStream } from './live-stream.js';
 import { transferPolicy, confineLocalPath } from './transfer-paths.js';
 import { auditLog, sanitize } from './audit.js';
@@ -1430,11 +1430,11 @@ registerToolConditional(
       if (follow) {
         command += ' -f';
       }
-      command += ` ${shellQuote(file)}`;
+      command += ` ${shellQuote(positional(file, 'file'))}`;
 
       // Add grep filter if specified
       if (grep) {
-        command += ` | grep ${shellQuote(grep)}`;
+        command += ` | grep -e ${shellQuote(grep)}`;
       }
 
       logger.info(`Starting tail on ${serverName}`, {
@@ -4121,17 +4121,17 @@ registerToolConditional(
       // a value spliced in raw here would run every night, not once.
       switch (type) {
       case BACKUP_TYPES.MYSQL:
-        scriptContent += `mysqldump --single-transaction --routines --triggers ${shellQuote(database)} | gzip > "$BACKUP_FILE" || fail\n`;
+        scriptContent += `mysqldump --single-transaction --routines --triggers ${shellQuote(databaseName(database, 'database', 'mysql'))} | gzip > "$BACKUP_FILE" || fail\n`;
         break;
       case BACKUP_TYPES.POSTGRESQL:
-        scriptContent += `pg_dump --format=custom --clean --if-exists ${shellQuote(database)} | gzip > "$BACKUP_FILE" || fail\n`;
+        scriptContent += `pg_dump --format=custom --clean --if-exists ${shellQuote(databaseName(database, 'database', 'postgresql'))} | gzip > "$BACKUP_FILE" || fail\n`;
         break;
       case BACKUP_TYPES.MONGODB:
         scriptContent += 'DUMP_DIR="/tmp/mongo_${RANDOM}"\n';
         scriptContent += `mongodump --db ${shellQuote(database)} --out "$DUMP_DIR" && tar -czf "$BACKUP_FILE" -C /tmp "$(basename "$DUMP_DIR")" && rm -rf "$DUMP_DIR" || fail\n`;
         break;
       case BACKUP_TYPES.FILES:
-        scriptContent += `tar -czf "$BACKUP_FILE" ${(paths || []).map(shellQuote).join(' ')} || fail\n`;
+        scriptContent += `tar -czf "$BACKUP_FILE" ${(paths || []).map(p => shellQuote(positional(p, 'path'))).join(' ')} || fail\n`;
         break;
       }
 

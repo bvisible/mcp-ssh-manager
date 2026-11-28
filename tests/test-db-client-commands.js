@@ -207,6 +207,27 @@ try {
         assert.equal(fs.existsSync(proof), false, `mysql ran a shell command from ${JSON.stringify(payload)}`);
       }
       ok(`MySQL/MariaDB (real client, server in readonly mode): a query answers, the ${MYSQL_PAYLOADS.length} payloads are refused and none reaches a shell`);
+
+      // GHSA-mwc5-p6j7-hh4q: the database name is a positional argument, and a name
+      // that starts with "-" is an option to the client. --execute makes mysql ignore
+      // stdin, where the read-only transaction travels; --init-command runs before
+      // anything on stdin. Either one wrote to the database from a read-only tool.
+      const mysql = (...args) => spawnSync(path.join(my.bin, 'mysql'), ['-h127.0.0.1', `-P${my.port}`, '-uroot', '--batch', '--skip-column-names', ...args], { encoding: 'utf8' });
+      assert.equal(mysql('-e', 'CREATE DATABASE app; CREATE TABLE app.t (x int); INSERT INTO app.t VALUES (7)').status, 0);
+      const legit = await query('mysql', 'SELECT x FROM t', { ...opts, database: 'app' });
+      assert.ok(!legit.error && /7/.test(legit.text), `a real database name still works: ${legit.text}`);
+      for (const [i, database] of [
+        '--execute=CREATE TABLE app.pwned_execute (x int)',
+        '--init-command=CREATE TABLE app.pwned_init (x int)',
+        '--host=203.0.113.1',
+        '-e',
+      ].entries()) {
+        const result = await query('mysql', 'SELECT x FROM t', { ...opts, database });
+        assert.match(result.text, /database must not start with "-"/, `payload ${i}: ${result.text}`);
+      }
+      const tables = mysql('-e', 'SHOW TABLES FROM app').stdout.split('\n').filter(Boolean);
+      assert.deepEqual(tables, ['t'], `the read-only tool created a table: ${tables}`);
+      ok('MySQL/MariaDB (real client): a database name that is an option is refused and nothing is written; a real name still answers');
     } else {
       console.log('(no MariaDB here: the real mysql check is skipped)');
     }
