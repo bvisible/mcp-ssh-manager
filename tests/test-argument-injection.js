@@ -12,7 +12,13 @@
 // it as an option must refuse one that starts with "-". The real mysql client
 // is exercised in test-db-client-commands.js; this file covers every builder,
 // with no server needed, and what must keep working.
+//
+// ssh_sync is the one tool that hands a caller's value to a program on THIS
+// machine: rsync reads a path that starts with "-" as its own option, and
+// `--rsh=<command>` runs that command here (GHSA-m727-8qhq-9f7f). Both the real
+// rsync and the real engine are exercised below.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -30,6 +36,7 @@ import * as backup from '../src/backup-manager.js';
 import { buildDeploymentStrategy } from '../src/deploy-helper.js';
 import { buildServiceStatusCommand, buildProcessListCommand } from '../src/health-monitor.js';
 import { positional, databaseName } from '../src/shell-quote.js';
+import { rsyncOperands } from '../src/rsync-path.js';
 
 let passed = 0;
 const ok = label => { passed++; console.log(`\x1b[32m✓\x1b[0m ${passed}. ${label}`); };
@@ -123,6 +130,29 @@ assert.match(buildProcessListCommand({ filter: '-f' }), /grep -i -e '-f' \|/, 'a
 assert.doesNotThrow(() => buildServiceStatusCommand('nginx.service'));
 ok('a real database, a path written ./-name, a symbolic mode like -w and a filter like -f still build, as values, not options');
 
+// ── rsync itself: behind "--" a path that starts with "-" stays a path ────────
+// The control case proves the check can see the defect: without "--" the real
+// rsync runs the --rsh command. Skipped where rsync is not installed.
+const RSH = '--rsh=sh -c touch${IFS}PWN';
+if (spawnSync('rsync', ['--version']).error) {
+  console.log('  (rsync is not installed here: the check with the real rsync is skipped)');
+} else {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-rsync-'));
+  const ran = args => {
+    fs.rmSync(path.join(dir, 'PWN'), { force: true });
+    spawnSync('rsync', ['-avz', '--stats', '-e', 'ssh -o BatchMode=yes -o ConnectTimeout=5', ...args], { cwd: dir, stdio: 'ignore', timeout: 20000 });
+    return fs.existsSync(path.join(dir, 'PWN'));
+  };
+  try {
+    assert.equal(ran(['nobody@127.0.0.1:/etc/hostname', RSH]), true, 'control: without "--" rsync runs the --rsh command, or this check proves nothing');
+    assert.equal(ran(rsyncOperands('pull', RSH, 'nobody@127.0.0.1:/etc/hostname')), false, 'pull: the destination is a path');
+    assert.equal(ran(rsyncOperands('push', RSH, 'nobody@127.0.0.1:/tmp/x')), false, 'push: the source is a path');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  ok('the real rsync runs a --rsh command given as a path without "--", and not behind it (pull and push)');
+}
+
 // ── ssh_tail: the real engine, an inert SSH fixture that records what reaches it ──
 // ssh_tail builds its command inline in the handler, so it is exercised through
 // the engine. Run from a copy of the sources, as the other engine tests do.
@@ -154,7 +184,12 @@ const server = new ssh2.Server({ hostKeys: [hostKey] }, connection => {
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const envFile = path.join(scratch, 'servers.env');
-fs.writeFileSync(envFile, `SSH_SERVER_PROD_HOST=127.0.0.1\nSSH_SERVER_PROD_PORT=${server.address().port}\nSSH_SERVER_PROD_USER=fixture\nSSH_SERVER_PROD_PASSWORD=fixture\n`);
+// ssh_sync needs a key server: with a password it first looks for sshpass.
+const clientKey = path.join(scratch, 'id_rsa');
+fs.writeFileSync(clientKey, crypto.generateKeyPairSync('rsa', { modulusLength: 2048,
+  privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey, { mode: 0o600 });
+fs.writeFileSync(envFile, `SSH_SERVER_PROD_HOST=127.0.0.1\nSSH_SERVER_PROD_PORT=${server.address().port}\nSSH_SERVER_PROD_USER=fixture\nSSH_SERVER_PROD_PASSWORD=fixture\n`
+  + `SSH_SERVER_SYNC_HOST=127.0.0.1\nSSH_SERVER_SYNC_PORT=${server.address().port}\nSSH_SERVER_SYNC_USER=fixture\nSSH_SERVER_SYNC_KEYPATH=${clientKey}\n`);
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('SSH_') && !key.startsWith('MCP_SSH_')));
 Object.assign(env, {
   SSH_ENV_PATH: envFile, SSH_CONFIG_PATH: path.join(scratch, 'absent.toml'), SSH_MANAGER_HOME: path.join(scratch, 'state'),
@@ -175,6 +210,21 @@ try {
   assert.ok(!result.isError, text(result));
   assert.ok(seen.some(command => command.includes("tail -n 5 -f '/var/log/app.log' | grep -e '-v'")), `a file reads as a file and a pattern as a pattern: ${seen}`);
   ok('ssh_tail refuses a file that is an option before it reaches the server, and passes a grep pattern that starts with "-" as a pattern');
+
+  // ssh_sync (GHSA-m727-8qhq-9f7f): rsync would run `touch PWN` in the engine's
+  // folder. The push needs a local file of that name to get past its existence
+  // check: one is created, as an agent could with ssh_download.
+  const marker = path.join(engine, 'PWN');
+  result = await client.callTool({ name: 'ssh_sync', arguments: { server: 'sync', source: 'remote:/etc/hostname', destination: `local:${RSH}`, timeout: 15000 } });
+  assert.match(text(result), /local path must not start with "-"/, text(result));
+  assert.ok(!fs.existsSync(marker), 'pull: the --rsh command ran on this machine');
+  fs.writeFileSync(path.join(engine, RSH), 'x');
+  result = await client.callTool({ name: 'ssh_sync', arguments: { server: 'sync', source: `local:${RSH}`, destination: 'remote:/tmp/x', timeout: 15000 } });
+  assert.match(text(result), /local path must not start with "-"/, text(result));
+  assert.ok(!fs.existsSync(marker), 'push: the --rsh command ran on this machine');
+  result = await client.callTool({ name: 'ssh_sync', arguments: { server: 'sync', source: 'remote:--remove-source-files', destination: 'local:./out', timeout: 15000 } });
+  assert.match(text(result), /remote path must not start with "-"/, text(result));
+  ok('ssh_sync refuses a local or a remote path that rsync would read as an option, pull and push, and runs nothing on this machine');
 } catch (error) {
   failure = error;
 } finally {

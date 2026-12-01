@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { toRsyncLocalPath } from '../src/rsync-path.js';
+import { toRsyncLocalPath, rsyncOperands } from '../src/rsync-path.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const INDEX_PATH = path.join(__dirname, '..', 'src', 'index.js');
@@ -150,7 +150,18 @@ assert.throws(
 );
 ok('unsupported Windows device namespaces fail clearly');
 
-// ── 6. Wiring guard on src/index.js ──────────────────────────────────────────
+// ── 6. Operands behind "--" ──────────────────────────────────────────────────
+//
+// rsync reads an operand that starts with "-" as an option, and `--rsh=` runs a
+// command on this machine (GHSA-m727-8qhq-9f7f): the paths always come after
+// "--", in rsync's order, unchanged.
+
+assert.deepEqual(rsyncOperands('push', '/data/dir/', 'u@h:/srv/dir'), ['--', '/data/dir/', 'u@h:/srv/dir']);
+assert.deepEqual(rsyncOperands('pull', '/data/out', 'u@h:/etc/hostname'), ['--', 'u@h:/etc/hostname', '/data/out']);
+assert.deepEqual(rsyncOperands('pull', '/c/work/out', 'u@h:/x'), ['--', 'u@h:/x', '/c/work/out'], 'a converted Windows path is passed as it is');
+ok('rsyncOperands: "--" first, then the source and the destination, unchanged');
+
+// ── 7. Wiring guard on src/index.js ──────────────────────────────────────────
 //
 // The conversion is worthless if ssh_sync stops using it, and that cannot be
 // observed from a test here: the handler opens a real SSH connection before
@@ -162,8 +173,8 @@ const indexSource = fs.readFileSync(INDEX_PATH, 'utf8');
 
 assert.match(
   indexSource,
-  /import \{ toRsyncLocalPath \} from '\.\/rsync-path\.js';/,
-  'src/index.js must import toRsyncLocalPath'
+  /import \{ toRsyncLocalPath, rsyncOperands \} from '\.\/rsync-path\.js';/,
+  'src/index.js must import toRsyncLocalPath and rsyncOperands'
 );
 assert.match(
   indexSource,
@@ -171,11 +182,17 @@ assert.match(
   'ssh_sync must derive the rsync path from the native local path'
 );
 
-const rsyncArgPushes = indexSource.match(/rsyncArgs\.push\((localPath|rsyncLocalPath)\)/g) || [];
-assert.equal(rsyncArgPushes.length, 2, 'ssh_sync passes exactly two local-path arguments to rsync (push and pull)');
+// The paths reach rsync only through rsyncOperands(), which puts them behind
+// "--" (GHSA-m727-8qhq-9f7f), and with the converted local path.
+const operandCalls = indexSource.match(/rsyncArgs\.push\(\.\.\.rsyncOperands\(direction, (\w+), /g) || [];
+assert.equal(operandCalls.length, 1, 'ssh_sync hands both paths to rsync in one rsyncOperands() call');
 assert.ok(
-  rsyncArgPushes.every((line) => line.includes('rsyncLocalPath')),
-  `rsync must receive the converted path, not the native one: found ${rsyncArgPushes.join(', ')}`
+  operandCalls.every((line) => line.includes('rsyncLocalPath')),
+  `rsync must receive the converted path, not the native one: found ${operandCalls.join(', ')}`
+);
+assert.ok(
+  !/rsyncArgs\.push\((localPath|rsyncLocalPath|cleanSource|cleanDest|remotePath)\)/.test(indexSource),
+  'no path is pushed to rsync on its own, outside rsyncOperands()'
 );
 
 // The mirror image: Node's filesystem checks must keep the native path, or

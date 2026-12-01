@@ -71,3 +71,21 @@ export function toRsyncLocalPath(localPath, options = {}) {
 
   return rsyncPath;
 }
+
+/**
+ * The two paths of an rsync transfer, in rsync's order, behind "--".
+ *
+ * Each path is a caller's word. rsync reads an operand that starts with "-" as
+ * one of its own options, and `--rsh=<command>` makes it run that command on
+ * this machine to open the connection (GHSA-m727-8qhq-9f7f). ssh_sync refuses
+ * such a path before it gets here; "--" ends rsync's options as well, so that
+ * a path can never be one, whatever reaches this point.
+ *
+ * @param {'push'|'pull'} direction
+ * @param {string} localPath - The local path as rsync must see it (toRsyncLocalPath)
+ * @param {string} remoteTarget - user@host:path
+ * @returns {string[]}
+ */
+export function rsyncOperands(direction, localPath, remoteTarget) {
+  return direction === 'push' ? ['--', localPath, remoteTarget] : ['--', remoteTarget, localPath];
+}

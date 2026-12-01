@@ -53,7 +53,7 @@ import {
 } from './profile-loader.js';
 import { logger } from './logger.js';
 import { parseRsyncStats } from './rsync-stats.js';
-import { toRsyncLocalPath } from './rsync-path.js';
+import { toRsyncLocalPath, rsyncOperands } from './rsync-path.js';
 import {
   createSession,
   getSession,
@@ -1117,6 +1117,13 @@ registerToolConditional(
       // If no prefixes, assume old format (local source to remote dest)
       const direction = (isLocalSource || (!isLocalSource && !isRemoteSource)) ? 'push' : 'pull';
 
+      // Both paths reach rsync as operands. One that starts with "-" is read as
+      // an rsync option, and `--rsh=<command>` runs that command on this machine
+      // (GHSA-m727-8qhq-9f7f): refused here, before the local side is looked at.
+      // The operands also go behind "--" (rsyncOperands), whatever gets past this.
+      positional(direction === 'push' ? cleanSource : cleanDest, 'local path');
+      positional(direction === 'push' ? cleanDest : cleanSource, 'remote path');
+
       // Build rsync command
       let rsyncOptions = ['-avz'];
 
@@ -1245,14 +1252,8 @@ registerToolConditional(
           processEnv.DISPLAY = '';
         }
 
-        // Add source and destination
-        if (direction === 'push') {
-          rsyncArgs.push(rsyncLocalPath);
-          rsyncArgs.push(`${serverConfig.user}@${serverConfig.host}:${remotePath}`);
-        } else {
-          rsyncArgs.push(`${serverConfig.user}@${serverConfig.host}:${remotePath}`);
-          rsyncArgs.push(rsyncLocalPath);
-        }
+        // Add source and destination, behind "--" so neither can be an option
+        rsyncArgs.push(...rsyncOperands(direction, rsyncLocalPath, `${serverConfig.user}@${serverConfig.host}:${remotePath}`));
 
         const rsyncProcess = spawn(rsyncCommand, rsyncArgs, {
           stdio: ['ignore', 'pipe', 'pipe'],
