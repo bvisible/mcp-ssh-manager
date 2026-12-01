@@ -160,9 +160,11 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": "^26.6.4",
     "eslint": "^10.16.0",
     "fast-check": "^4.10.2",
+    "globals": "^17.14.0",
     "knip": "^6.40.0",
     "prettier": "^3.2.4",
     "typescript": "^6.0.3"
