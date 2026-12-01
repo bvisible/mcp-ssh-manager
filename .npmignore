@@ -43,6 +43,7 @@ npm-debug.log*
 # Development tools
 .editorconfig
 .eslintrc*
+eslint.config.js
 .prettierrc*
 .husky/
 knip.json
