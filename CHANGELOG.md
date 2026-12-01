@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.4.4] - 2026-12-01
+
+**A security release: upgrade if an agent can call `ssh_sync`.** `ssh_sync` handed its local path to rsync as a
+bare operand, and rsync reads an operand that starts with `-` as one of its own options: a pull to
+`local:--rsh=<command>` ran that command on the machine that runs the server, as its user, with no approval in the
+default configuration ([GHSA-m727-8qhq-9f7f](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-m727-8qhq-9f7f), high, reported by @manus-use). A push did the same when a local
+file of that name existed. `ssh_sync` is refused on `readonly` and `restricted` servers. Every published release
+from 3.0.0 is affected.
+
+### Fixed
+
+- **`ssh_sync` refuses a local or a remote path that starts with `-`, and always puts the two paths behind `--`.** The check comes first, before the local side is looked at; `--` ends rsync's options, so that a path can never be one even if something got past the check. A relative path can still be written `./-name`. Control characters are refused in the two paths too, as in the other tools since 4.4.3.
+
+### Changed
+
+- **cross-spawn 7.1.2** in both dependency trees ([GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m), critical: a command could be injected when it spawns a batch file on Windows). It comes with the MCP SDK, whose stdio client the server does not use, and with the desktop build tools; `npm audit` reports 0 vulnerabilities again.
+- Dependency updates: dotenv 18.0.10 (#188); ESLint 10 (#189), with its configuration moved to `eslint.config.js` and the same rules; the development tools knip, prettier, fast-check and @types/node (#187); the CI actions trufflehog 3.100.1 (#185) and codeql-action upload-sarif 4.39.5 (#186).
+
 ## [4.4.3] - 2026-11-28
 
 **A security release: upgrade if an agent can call the database, backup or deploy tools on a server you care about.**
