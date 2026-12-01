@@ -109,11 +109,21 @@ function zip(entries) {
 }
 
 /**
+ * The most an archive may expand to, all entries together. A server list is a
+ * few kilobytes; a few kilobytes of deflate can claim gigabytes, and reading
+ * one should fail with a message rather than take the process down with it.
+ */
+const MAX_UNZIPPED_BYTES = 50 * 1024 * 1024;
+
+/**
  * Read a ZIP archive into a map of name → contents.
  *
  * Walks the central directory rather than scanning for local headers: the
  * directory is authoritative, and a file whose entries were rewritten in place
  * (which Excel does) can carry stale local headers.
+ *
+ * The declared uncompressed sizes are checked before anything is inflated, and
+ * inflating is capped too, since a declared size is only what the file says.
  *
  * @param {Buffer} buf
  * @returns {Map<string, Buffer>}
@@ -131,11 +141,15 @@ function unzip(buf) {
   let at = buf.readUInt32LE(end + 16);
   /** @type {Map<string, Buffer>} */
   const files = new Map();
+  let budget = MAX_UNZIPPED_BYTES;
+  const tooLarge = () => new Error(
+    `Archive expands to more than ${MAX_UNZIPPED_BYTES / 1024 / 1024} MB; not a spreadsheet this reads`);
 
   for (let i = 0; i < count; i++) {
     if (buf.readUInt32LE(at) !== 0x02014b50) break;
     const method = buf.readUInt16LE(at + 10);
     const compressed = buf.readUInt32LE(at + 20);
+    const uncompressed = buf.readUInt32LE(at + 24);
     const nameLength = buf.readUInt16LE(at + 28);
     const extraLength = buf.readUInt16LE(at + 30);
     const commentLength = buf.readUInt16LE(at + 32);
@@ -150,7 +164,21 @@ function unzip(buf) {
     const raw = buf.subarray(dataAt, dataAt + compressed);
 
     if (!name.endsWith('/')) {
-      files.set(name, method === 0 ? Buffer.from(raw) : zlib.inflateRawSync(raw));
+      if (uncompressed > budget) throw tooLarge();
+      let data;
+      if (method === 0) {
+        data = Buffer.from(raw);
+      } else {
+        try {
+          data = zlib.inflateRawSync(raw, { maxOutputLength: Math.max(budget, 1) });
+        } catch (error) {
+          if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ERR_BUFFER_TOO_LARGE') throw tooLarge();
+          throw error;
+        }
+      }
+      if (data.length > budget) throw tooLarge();
+      budget -= data.length;
+      files.set(name, data);
     }
     at += 46 + nameLength + extraLength + commentLength;
   }
