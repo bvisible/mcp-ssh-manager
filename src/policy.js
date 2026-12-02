@@ -183,6 +183,7 @@ export function evaluatePolicy(serverConfig, toolName, command) {
       // The whole line, then each command in it, including those inside $(…)
       // and backticks: `echo $(rm -rf x)` has no space before its `rm`.
       // Each of them as the shell reads it too: `r\<newline>m`, `r""m` and `r${x}m` are `rm`.
+      // And as the command it is inside a group: `(rm x)`, `{rm x}` and `if "rm" x` run `rm` (GHSA-c577-5jq9-pqq3).
       const { segments, substitutions } = splitShellCommand(command);
       const { texts, unreadable } = readSegments([...segments, ...substitutions]);
       if (unreadable) {

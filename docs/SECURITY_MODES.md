@@ -86,6 +86,19 @@ so `ls -l /usr/bin/su` is refused there. A word that is only a quoted string is
 read as typed unless it can be the command (the first word, or the one after
 `-exec`, `xargs`, `env` and the like), so `grep "kill -9" /var/log/syslog` still runs.
 
+A command can also stand inside a group, and `readonly` reads it there since 4.4.5.
+Up to 4.4.4 the built-in list only knew a command after a blank, `;`, `&` or `|`, so
+`(rm -rf /srv/data)` ran on a `readonly` server
+([GHSA-c577-5jq9-pqq3](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-c577-5jq9-pqq3)).
+Each command is now also read with every unquoted `(`, `)`, `{` and `}` read as a
+blank (`(rm x)`, `{ rm x; }`, zsh's `{rm x}` and `cat =(rm x)`, fish's `echo (rm x)`),
+and a quoted word is read as the command when it can be one: after `(`, `{`, `!`,
+`if`, `then`, `while`, `until`, `do`, a case pattern, zsh's `noglob`, and a word that
+can expand to nothing (`$u "rm" x`). zsh's `=rm x` is read as `rm x`, and a
+parenthesis right after a word (`ls *(e:rm:)`, a zsh glob qualifier that runs a
+command) is refused. Quoted text is not touched: `grep -E "(error|kill)" /var/log/syslog`
+and `(cd /var/log && ls)` still run.
+
 ## Configuration
 
 ### Environment variables / `.env`

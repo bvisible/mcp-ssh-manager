@@ -294,6 +294,15 @@ export function splitShellCommand(command) {
 // allowed command that starts another one (`find -exec`, `xargs`, `env`, `sed`,
 // `awk`, `tar`, `git`, `make`, an interpreter) lets the rest through.
 //
+// A command can also stand inside a group: `(rm x)` and `{ rm x; }` run `rm` in
+// every shell, `{rm x}` and `cat =(rm x)` in zsh, `echo (rm x)` in fish, and the
+// word after `(`, `if`, `while`, `!` or a case pattern is a command
+// (GHSA-c577-5jq9-pqq3). Each reading is therefore also made with every unquoted
+// `(`, `)`, `{` and `}` read as a blank, and a quoted word is read as the command
+// it can be. zsh reads `=rm` as the path of `rm`, and runs the code of a glob
+// qualifier (`*(e:rm x:)`, `*(+rm)`): the first is read without its `=` where a
+// command can stand, the second, which no reading follows, is reported.
+//
 // Everything above is a fixed rewrite, so it is read the same way the shell reads
 // it and the pattern is tested on the result as well. What stands for text the
 // reader cannot know (`$_`, `${x:-word}`, `{a,b}`: a line can make any of them
@@ -306,6 +315,14 @@ const BRACE_GROUP = /^(?:\{[^{}\s,]*(?:,[^{}\s,]*)+\}|\{[^{}\s,]*\.\.[^{}\s,]*\}
 /** A word before the command: `NAME=value`, or a redirection. */
 const ASSIGNMENT_OR_REDIRECTION = /^(?:[A-Za-z_][A-Za-z0-9_]*=|\d*[<>]|&>)/;
 const NAME_EXPANSION = /^\$([A-Za-z_][A-Za-z0-9_]*)/;
+/**
+ * Reserved words and zsh's precommand modifiers: the word after one of them is a
+ * command (`( "rm" x)`, `if "rm" x`, `! "rm" x`, zsh's `noglob "rm" x`).
+ */
+const BEFORE_A_COMMAND = new Set(['!', '(', '((', '{', '}', ')', 'if', 'then', 'else', 'elif', 'while', 'until', 'do',
+  'coproc', 'noglob', 'nocorrect']);
+/** The four readings of a word, in the order they are tried. */
+const READINGS = /** @type {const} */ (['unquoted', 'bare', 'spaced', 'defaulted']);
 /** Combinations a brace expansion is read to, so `{a,b}{c,d}{e,f}…` cannot grow without end. */
 const BRACE_READINGS = 64;
 
@@ -376,32 +393,44 @@ function joinLines(text) {
 }
 
 /**
- * Read one simple command the way the shell does before running it.
+ * @typedef {object} Reading
+ * @property {string} unquoted - Quotes, backslashes and line continuations removed, names left in
+ * @property {string} bare - Also with every name removed, as when it is unset
+ * @property {string} spaced - With every name replaced by a blank, as when it holds blanks
+ * @property {string} defaulted - With `${name:-word}` replaced by its word, as when the name is unset
+ */
+
+/**
+ * Read one word of a simple command the way the shell does before running it.
  *
- * @param {string} original - One segment, as `splitShellCommand` returned it
- * @returns {{unquoted: string, bare: string, spaced: string, defaulted: string, unreadable: string|null, guessed: string|null}}
- *   `unquoted`: quotes, backslashes and line continuations removed, names left in;
- *   `bare`: also with every name removed, as when it is unset;
- *   `spaced`: with every name replaced by a blank, as when it holds blanks;
- *   `defaulted`: with `${name:-word}` replaced by its word, as when the name is unset;
- *   `unreadable`: the first thing found that no reading follows (`$_`);
+ * @param {string} original - One word of a segment, as `splitShellCommand` returned it
+ * @returns {{read: Reading, opened: Reading, grouped: boolean, unreadable: string|null, guessed: string|null}}
+ *   `read`: the readings of the word (see Reading);
+ *   `opened`: the same, with every unquoted `(`, `)`, `{` and `}` read as a blank;
+ *   `grouped`: whether the word holds one of them, after which a command can start;
+ *   `unreadable`: the first thing found that no reading follows (`$_`, a glob qualifier);
  *   `guessed`: the first thing found that is read by guesses (`${x:-word}`, `{a,b}`)
  */
 function readOne(original) {
   const text = joinLines(original);
-  let unquoted = '';
-  let bare = '';
-  let spaced = '';
-  let defaulted = '';
+  /** @type {Reading} */
+  const read = { unquoted: '', bare: '', spaced: '', defaulted: '' };
+  /** @type {Reading} */
+  const opened = { unquoted: '', bare: '', spaced: '', defaulted: '' };
+  let grouped = false;
   /** @type {string|null} */
   let unreadable = null;
   /** @type {string|null} */
   let guessed = null;
   let inDouble = false;
   /** @param {string} s */
-  const plain = s => { unquoted += s; bare += s; spaced += s; defaulted += s; };
+  const plain = s => {
+    for (const reading of [read, opened]) for (const kind of READINGS) reading[kind] += s;
+  };
   /** @param {string} s */
-  const expansion = s => { unquoted += s; spaced += ' '; };
+  const expansion = s => {
+    for (const reading of [read, opened]) { reading.unquoted += s; reading.spaced += ' '; }
+  };
   /**
    * `$_` is the last argument of the command before it: a line can set it
    * (`echo m; r$_`), so it is the one name the reader cannot treat as empty.
@@ -454,7 +483,11 @@ function readOne(original) {
         const length = bracedLength(rest);
         // ${name:-word}, ${name-word}, ${name:=word}, ${name=word}: the word, when the name is unset.
         const fallback = /^\$\{[A-Za-z_][A-Za-z0-9_]*:?[-=]([\s\S]*)\}$/.exec(rest.slice(0, length));
-        if (fallback) defaulted += readOne(fallback[1]).unquoted;
+        if (fallback) {
+          const word = readOne(fallback[1]);
+          read.defaulted += word.read.unquoted;
+          opened.defaulted += word.opened.unquoted;
+        }
         expansion(rest.slice(0, length));
         i += length;
         continue;
@@ -495,10 +528,29 @@ function readOne(original) {
     if (ch === '{' && !inDouble && BRACE_GROUP.test(text.slice(i))) {
       guessed ||= 'a brace expansion ({a,b}, {1..3}), which sh does not expand and bash, ksh and zsh do';
     }
+    if (ch === '=' && !inDouble && (i === 0 || '(){}'.includes(text[i - 1])) && /[A-Za-z_]/.test(text[i + 1] ?? '')) {
+      // zsh runs `=rm x` as the path of `rm` (its EQUALS option, on by default), wherever a command
+      // can stand: `case a in a) =rm x`, `cat =(=rm x)`. Opened, the word is read without its `=`.
+      for (const kind of READINGS) read[kind] += ch;
+      i++;
+      continue;
+    }
+    if (!inDouble && '(){}'.includes(ch)) {
+      // `(` right after a word is a glob qualifier or a pattern to zsh, bash and ksh,
+      // and zsh runs the code of `*(e:rm x:)` and `*(+rm)`; sh refuses the line.
+      // `name()`, `a=(…)` and `<(…)` are left out.
+      if (ch === '(' && ((i > 0 && !'(<>={'.includes(text[i - 1]) && text[i + 1] !== ')') || text[i + 1] === '#')) {
+        unreadable ||= 'a parenthesis right after a word or before a #, which zsh reads as a glob qualifier that can run a command';
+      }
+      grouped = true;
+      for (const kind of READINGS) { read[kind] += ch; opened[kind] += ' '; }
+      i++;
+      continue;
+    }
     plain(ch);
     i++;
   }
-  return { unquoted, bare, spaced, defaulted, unreadable, guessed };
+  return { read, opened, grouped, unreadable, guessed };
 }
 
 /**
@@ -528,12 +580,13 @@ function expandBraces(text) {
 
 /**
  * `/bin/rm -rf x` runs `rm`: the same command with the directory of its name left out.
+ * The name is the first word that is not an assignment, a redirection or a reserved word (`if /bin/rm x`).
  * @param {string} text
  */
 function withoutDirectory(text) {
   const words = text.split(/([ \t]+)/);
   let index = 0;
-  while (index < words.length && ASSIGNMENT_OR_REDIRECTION.test(words[index])) index += 2;
+  while (index < words.length && (ASSIGNMENT_OR_REDIRECTION.test(words[index]) || BEFORE_A_COMMAND.has(words[index]))) index += 2;
   if (index >= words.length || !words[index].includes('/')) return null;
   words[index] = words[index].slice(words[index].lastIndexOf('/') + 1);
   return words.join('');
@@ -621,20 +674,28 @@ export function readSegments(segments) {
     }
     // A word that is only a quoted string (`"kill -9"`) is an argument: it is read
     // as typed, or `grep "service x restart" log` would be a `service x restart`.
-    // It is read when it can be the command: the first word, or the one after a launcher.
+    // It is read when it can be the command: until a word that names one has been
+    // seen (not a reserved word such as `(` or `if`, nor a word that can expand to
+    // nothing, such as `$u` in `$u "rm" x`), after a launcher, and after a word that
+    // holds `(`, `)`, `{` or `}` (`case a in a) "rm" x`).
     let commandSeen = false;
     const kept = words.map((word, index) => {
-      const isCommand = !commandSeen && !ASSIGNMENT_OR_REDIRECTION.test(word.text);
-      if (isCommand) commandSeen = true;
-      return !isCommand && !LAUNCHERS.has(words[index - 1]?.text ?? '') && QUOTED_STRING.test(word.text);
+      const keep = commandSeen && !LAUNCHERS.has(words[index - 1]?.text ?? '') && QUOTED_STRING.test(word.text);
+      if (!ASSIGNMENT_OR_REDIRECTION.test(word.text) && !BEFORE_A_COMMAND.has(word.text) && readings[index].read.bare.trim()) {
+        commandSeen = true;
+      }
+      if (readings[index].grouped) commandSeen = false;
+      return keep;
     });
-    for (const kind of /** @type {const} */ (['unquoted', 'bare', 'spaced', 'defaulted'])) {
-      const text = words.map((word, index) => (kept[index] ? word.text : readings[index][kind]) + word.gap).join('');
-      for (const variant of expandBraces(text)) {
-        const trimmed = variant.trim();
-        texts.add(trimmed);
-        const bare = withoutDirectory(trimmed);
-        if (bare) texts.add(bare);
+    for (const side of /** @type {const} */ (['read', 'opened'])) {
+      for (const kind of READINGS) {
+        const text = words.map((word, index) => (kept[index] ? word.text : readings[index][side][kind]) + word.gap).join('');
+        for (const variant of expandBraces(text)) {
+          const trimmed = variant.trim();
+          texts.add(trimmed);
+          const bare = withoutDirectory(trimmed);
+          if (bare) texts.add(bare);
+        }
       }
     }
   }
