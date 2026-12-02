@@ -13,8 +13,8 @@
 class SshManager < Formula
   desc "SSH server management for AI agents, with approval and audit"
   homepage "https://github.com/bvisible/mcp-ssh-manager"
-  url "https://registry.npmjs.org/mcp-ssh-manager/-/mcp-ssh-manager-4.4.4.tgz"
-  sha256 "f546847a430d9a7b3b0c692041d167be04d7ec05917c352c42fe127d33c3be4f"
+  url "https://registry.npmjs.org/mcp-ssh-manager/-/mcp-ssh-manager-4.4.5.tgz"
+  sha256 "17650468bc7c99d17111da1ace76153a84f8d24b5d9df19d00f3e20b9f02f807"
   license "MIT"
 
   depends_on "node"
