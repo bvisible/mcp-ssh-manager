@@ -306,6 +306,40 @@ try {
   assert.match(text(syncIn), /outside/, 'and writes inside the root only');
   ok('with a transfer root, ssh_download, ssh_upload and ssh_sync keep their local side inside it');
 
+  // ssh_deploy reads local files too, and it was the one tool the root never reached.
+  const deploy = (server, ...locals) => client.callTool({ name: 'ssh_deploy',
+    arguments: { server, files: locals.map((local, index) => ({ local, remote: `/srv/deploy/${index}.txt` })) } });
+  const reached = marker => [...remoteFiles.values()].some(content => content.toString().includes(marker));
+  fs.writeFileSync(path.join(home, 'deploy-secret.txt'), 'DEPLOY-SECRET');
+  fs.writeFileSync(path.join(jailed, 'release.txt'), 'RELEASE-CONTENT');
+  fs.symlinkSync(path.join(home, 'deploy-secret.txt'), path.join(jailed, 'link-to-secret'));
+  // An alias must not name the server without its root.
+  fs.writeFileSync(path.join(state, 'server-aliases.json'), JSON.stringify({ 'jail-alias': 'jail' }));
+  for (const server of ['JAIL', 'jail-alias']) {
+    for (const local of [path.join(home, 'deploy-secret.txt'), '../home/deploy-secret.txt', 'link-to-secret']) {
+      const refused = await deploy(server, local);
+      assert.equal(refused.isError, true, `${server}: deploy of ${local} must be refused`);
+      assert.match(text(refused), /outside|is a link/);
+    }
+  }
+  assert.ok(!reached('DEPLOY-SECRET'), 'a local file outside the root did not reach the server by a deploy');
+  ok('ssh_deploy refuses a local file outside the transfer root, by name, relative path, link or server alias');
+
+  const mixed = await deploy('JAIL', 'release.txt', path.join(home, 'deploy-secret.txt'));
+  assert.equal(mixed.isError, true);
+  assert.ok(!reached('RELEASE-CONTENT'), 'one refused file stops the whole deploy before anything is sent');
+  ok('a deploy with one file outside the root sends none of them');
+
+  const deployed = await deploy('JAIL', 'release.txt');
+  assert.equal(deployed.isError, undefined, text(deployed));
+  assert.ok(reached('RELEASE-CONTENT'), 'a file inside the root is deployed, a relative path read from the root');
+  fs.writeFileSync(path.join(home, 'anywhere.txt'), 'ANYWHERE-CONTENT');
+  const unconfined = await deploy('OPEN', path.join(home, 'anywhere.txt'));
+  assert.equal(unconfined.isError, undefined, text(unconfined));
+  assert.ok(reached('ANYWHERE-CONTENT'), 'without a root a deploy reads any local file, as before');
+  for (const server of ['RO', 'RS']) assert.equal((await deploy(server, path.join(home, 'anywhere.txt'))).isError, true, `${server}: deploy`);
+  ok('ssh_deploy works inside the root, is unchanged without one, and stays refused on readonly and restricted servers');
+
   // The ones that were already refused still are.
   for (const server of ['RO', 'RS']) {
     assert.equal((await upload(server, path.join(home, 'local-secret.txt'), '/srv/x')).isError, true, `${server}: upload`);

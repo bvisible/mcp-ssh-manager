@@ -139,8 +139,8 @@ parity with the `.env` form.
 
 ### Where the file tools may write on this machine: the transfer root
 
-`ssh_download` writes a file on the machine that runs the engine, and `ssh_upload`
-and `ssh_sync` read from it. `readonly` and `restricted` are about what runs on the
+`ssh_download` writes a file on the machine that runs the engine, and `ssh_upload`,
+`ssh_sync` and `ssh_deploy` read from it. `readonly` and `restricted` are about what runs on the
 *server*, and an agent that cannot run a command there could still put a file of its
 choosing on the server (a redirect to `/tmp` is allowed in `readonly`) and have it
 downloaded over `~/.zshrc` or into `~/.ssh/authorized_keys` here. Up to 4.3.3 nothing
@@ -151,10 +151,13 @@ transfer may use:
 SSH_SERVER_PROD_TRANSFER_ROOT=~/transfers/prod        # TOML: transfer_root = "~/transfers/prod"
 ```
 
-- A server with a `TRANSFER_ROOT` is held to it in every mode, by all three tools.
+- A server with a `TRANSFER_ROOT` is held to it in every mode, by every tool that takes
+  a local path: `ssh_upload`, `ssh_download`, `ssh_sync` and `ssh_deploy`. A deploy
+  checks all its files first and sends none when one is outside. Before 4.4.7
+  `ssh_deploy` ignored the root.
 - A server in `readonly` or `restricted` mode with none is held to
-  `~/.ssh-manager/transfers` for `ssh_download` (`ssh_upload` and `ssh_sync` are refused
-  there already). The folder is made, private to you, the first time a download needs it.
+  `~/.ssh-manager/transfers` for `ssh_download` (`ssh_upload`, `ssh_sync` and `ssh_deploy`
+  are refused there already). The folder is made, private to you, the first time a download needs it.
 - A server in `unrestricted` mode with none is not filtered, as before.
 
 A relative local path is read from the root, so `ssh_download` with the local path

@@ -1,8 +1,8 @@
 /**
  * Where the file tools may touch the local disk.
  *
- * `ssh_download` writes a local file, `ssh_upload` reads one, `ssh_sync` does
- * either. None of them looked at the local path, so an agent that could not run
+ * `ssh_download` writes a local file, `ssh_upload` and `ssh_deploy` read one,
+ * `ssh_sync` does either. None of them looked at the local path, so an agent that could not run
  * a single command on a `readonly` server could still have `ssh_download` write
  * `~/.zshrc` or `~/.ssh/authorized_keys` on this machine, with content it had
  * just put on the server (`printf … > /tmp/x` is allowed in `readonly`).
@@ -11,9 +11,9 @@
  *
  *   - `transferRoot` on a server (`SSH_SERVER_<NAME>_TRANSFER_ROOT`,
  *     `transfer_root` in TOML) turns it on for that server, in every mode, for
- *     all three tools;
+ *     every tool that takes a local path. A new one must ask here too;
  *   - a server in `readonly` or `restricted` mode has one even when none is set,
- *     for `ssh_download` (the other two are refused there already): the
+ *     for `ssh_download` (the other three are refused there already): the
  *     `transfers` folder of the manager home (`~/.ssh-manager/transfers`). It is
  *     created, private to the user, the first time a download needs it;
  *   - a server in `unrestricted` mode with no `transferRoot` is exactly what it
@@ -43,14 +43,14 @@ const CONFINED_MODES = new Set(['readonly', 'restricted']);
  * not filtered.
  *
  * @param {{mode?: string, transferRoot?: string}|null|undefined} serverConfig
- * @param {string} toolName - ssh_download, ssh_upload or ssh_sync
+ * @param {string} toolName - ssh_download, ssh_upload, ssh_sync or ssh_deploy
  * @returns {TransferPolicy|null}
  */
 export function transferPolicy(serverConfig, toolName) {
   const configured = typeof serverConfig?.transferRoot === 'string' ? serverConfig.transferRoot.trim() : '';
   if (configured) return { root: path.resolve(expandHomePath(configured)), explicit: true };
   // Without a named root only the download is held to the default one: the
-  // upload and the sync cannot run at all in these two modes.
+  // upload, the sync and the deploy cannot run at all in these two modes.
   if (toolName === 'ssh_download' && CONFINED_MODES.has(String(serverConfig?.mode ?? '').toLowerCase())) {
     return { root: path.join(managerHome(), 'transfers'), explicit: false };
   }

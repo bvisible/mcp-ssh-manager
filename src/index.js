@@ -2444,7 +2444,7 @@ registerToolConditional(
 registerToolConditional(
   'ssh_deploy',
   {
-    description: 'Deploys a list of local files to remote paths on the named server, uploading each to a temporary location first and then moving it into place. Mutates remote state. By default it backs up any existing target file before overwriting; backup can be disabled per call. Options can set owner and permissions, supply a sudo password, and give a shell command to run afterward (restart, for example "sudo systemctl restart nginx"), which runs as written on the server as the SSH user and is shown in full to whoever approves the deploy. Detects sensible owner and permission defaults from the remote path. Runs pre and post deploy hooks. Blocked entirely on servers in readonly or restricted security mode.',
+    description: 'Deploys a list of local files to remote paths on the named server, uploading each to a temporary location first and then moving it into place. Mutates remote state. By default it backs up any existing target file before overwriting; backup can be disabled per call. Options can set owner and permissions, supply a sudo password, and give a shell command to run afterward (restart, for example "sudo systemctl restart nginx"), which runs as written on the server as the SSH user and is shown in full to whoever approves the deploy. On a server with a transferRoot every local file must be inside that folder. Detects sensible owner and permission defaults from the remote path. Runs pre and post deploy hooks. Blocked entirely on servers in readonly or restricted security mode.',
     inputSchema: {
       server: z.string().describe('Server name or alias'),
       files: z.array(z.object({
@@ -2463,6 +2463,10 @@ registerToolConditional(
   async ({ server, files, options = {} }) => {
 
     try {
+      // With a transferRoot on the server every local file must be inside it, as for
+      // ssh_upload. All of them are checked before the first one is sent or any hook runs.
+      const policy = transferPolicy(await getServerConfig(server), 'ssh_deploy');
+      const sources = files.map(file => (policy ? confineLocalPath(policy, file.local, { direction: 'read' }) : file.local));
       const ssh = await getConnection(server);
 
       // Execute pre-deploy hook
@@ -2475,7 +2479,7 @@ registerToolConditional(
       const results = [];
 
       // Prepare deployment for each file
-      for (const file of files) {
+      for (const [index, file] of files.entries()) {
         const tempFile = getTempFilename(path.basename(file.local));
         const needs = detectDeploymentNeeds(file.remote);
 
@@ -2489,7 +2493,7 @@ registerToolConditional(
         const strategy = buildDeploymentStrategy(file.remote, deployOptions);
 
         // Upload file to temp location first
-        await ssh.putFile(file.local, tempFile);
+        await ssh.putFile(sources[index], tempFile);
         results.push(`✅ Uploaded ${path.basename(file.local)} to temp location`);
 
         // Execute deployment strategy
