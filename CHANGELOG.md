@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Options reads in a calmer order.** Updates now comes after every setting, just before About; it was fourth. Each tab has an icon, each screen of settings says in one sentence what it is for, they share the same width, and their checkboxes take the interface's colour.
 
+### Fixed
+
+- **Desktop application: a quit asked by the system now ends it.** It released the control plane, closed its window and stayed running: no menu-bar icon, neither Unix socket, so approval requests could not reach it and nothing was received, until it was quit a second time. Seen on macOS after a keyboard quit, reproduced every time with `SIGTERM`. Present since 4.0.0.
+
 ## [4.4.6] - 2026-12-03
 
 **Copying from a shell works on Windows and Linux, and the `.xlsx` import is bounded.** One change of habit on

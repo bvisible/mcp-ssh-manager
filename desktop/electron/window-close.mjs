@@ -33,3 +33,28 @@ export function shouldQuitOnWindowAllClosed({
   if (platform !== 'darwin' && !hasTray) return true;
   return !keepInTray;
 }
+
+/**
+ * Release the control plane, then quit: what the 'before-quit' handler does
+ * after preventing the first quit.
+ *
+ * The second quit waits for the next turn of the event loop. stop() can settle
+ * within the turn that is still emitting 'before-quit' (ending its own
+ * connections closes the servers on a next tick), and when the quit comes from
+ * the system, a SIGTERM, Node runs that tick before the emit returns. quit()
+ * then ran inside the first quit, which recorded "cancelled" on its way out:
+ * the window closed, Electron took it for somebody closing a window, and the
+ * application stayed open with no control plane, so neither socket.
+ *
+ * @param {{ quit: () => void }} app - Electron's application
+ * @param {{ stop: () => Promise<unknown> }} plane - The running control plane
+ */
+export async function quitAfterStop(app, plane) {
+  try {
+    await plane.stop();
+  } catch {
+    // Shutting down is best effort; failing to release a socket must not stop
+    // the app from exiting.
+  }
+  setImmediate(() => app.quit());
+}

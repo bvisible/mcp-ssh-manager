@@ -32,7 +32,7 @@ import { fileURLToPath, pathToFileURL } from 'url';
 import { localShellLaunch, localShellName } from './local-shell.mjs';
 import { nativeLanguage, nativeText } from './locale.mjs';
 import { applicationMenuTemplate, contextMenuTemplate } from './native-menu.mjs';
-import { shouldQuitOnWindowAllClosed } from './window-close.mjs';
+import { quitAfterStop, shouldQuitOnWindowAllClosed } from './window-close.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -800,11 +800,5 @@ app.on('before-quit', async event => {
   event.preventDefault();
   const closing = plane;
   plane = null;
-  try {
-    await closing.stop();
-  } catch {
-    // Shutting down is best effort; failing to release a socket must not stop
-    // the app from exiting.
-  }
-  app.quit();
+  await quitAfterStop(app, closing);
 });

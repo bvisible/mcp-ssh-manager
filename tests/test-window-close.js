@@ -4,13 +4,53 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CLOSE_TO_TRAY_KEY, shouldQuitOnWindowAllClosed } from '../desktop/electron/window-close.mjs';
+import { CLOSE_TO_TRAY_KEY, quitAfterStop, shouldQuitOnWindowAllClosed } from '../desktop/electron/window-close.mjs';
 
 let passed = 0;
 const ok = label => { passed++; console.log(`\x1b[32m✓\x1b[0m ${passed}. ${label}`); };
 
 const read = relative => fs.readFileSync(new URL('../' + relative, import.meta.url), 'utf8');
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ssh-winclose-'));
+
+/**
+ * Quit as the desktop application does it, against Electron's own bookkeeping
+ * (Browser::Quit): "am I quitting?" is what the 'before-quit' emit returned,
+ * assigned once the emit is over. When the system asks (SIGTERM), no JavaScript
+ * is below the emit, so Node runs its microtasks and next ticks before it
+ * returns. Windows close later, and Electron exits only if it still believes it
+ * is quitting; otherwise it takes this for somebody closing the last window.
+ *
+ * @param {() => Promise<void>} stop - The control plane's stop()
+ * @returns {Promise<string>} 'exited', or what the application is left as
+ */
+function systemQuit(stop) {
+  let quitting = false;
+  let plane = { stop };
+  return new Promise(resolve => {
+    const closeWindows = () => setTimeout(() => resolve(quitting ? 'exited' : 'still running'), 20);
+    // main.js's 'before-quit' handler.
+    const emitBeforeQuit = () => {
+      if (!plane) return true;
+      const closing = plane;
+      plane = null;
+      void quitAfterStop(app, closing);
+      return false; // preventDefault()
+    };
+    const app = {
+      quit() { // asked by JavaScript: the emit returns before any queue runs
+        if (quitting) return;
+        quitting = emitBeforeQuit();
+        if (quitting) closeWindows();
+      },
+    };
+    void (async () => {
+      const allowed = emitBeforeQuit();
+      for (let i = 0; i < 100; i++) await new Promise(next => process.nextTick(next));
+      quitting = allowed;
+    })();
+    setTimeout(() => resolve('never asked to quit again'), 1000).unref();
+  });
+}
 const writePrefs = content => fs.writeFileSync(
   path.join(home, 'preferences.json'),
   typeof content === 'string' ? content : JSON.stringify(content)
@@ -90,6 +130,22 @@ try {
   const mainSource = read('desktop/electron/main.js');
   assert.match(mainSource, /shouldQuitOnWindowAllClosed/, 'main.js must consult shouldQuitOnWindowAllClosed');
   ok('electron-builder.yml bundles window-close.mjs and main.js wires it in');
+
+  // 9. A quit the system asks for must end the process. stop() settles within the
+  // same turn when nothing is left to wait for, and quitting again from there
+  // runs inside the first quit, which then records "cancelled": the application
+  // stayed open with no window, no menu-bar icon and neither socket.
+  assert.equal(await systemQuit(() => Promise.resolve()), 'exited', 'stop() already settled');
+  assert.equal(await systemQuit(() => new Promise(next => process.nextTick(next))), 'exited', 'servers closed on a next tick');
+  assert.equal(await systemQuit(() => new Promise(next => setTimeout(next, 5))), 'exited', 'a stop that takes time');
+  assert.equal(await systemQuit(() => Promise.reject(new Error('socket busy'))), 'exited', 'a stop that fails');
+  ok('a quit asked by the system ends the application, however fast stop() settles');
+
+  // 10. main.js quits through that function, and nowhere else in the handler.
+  const handler = mainSource.slice(mainSource.indexOf('app.on(\'before-quit\', async event'));
+  assert.match(handler, /await quitAfterStop\(app, closing\);/, 'before-quit must quit through quitAfterStop');
+  assert.doesNotMatch(handler.slice(0, handler.indexOf('\n});')), /app\.quit\(\)/, 'before-quit must not call app.quit() itself');
+  ok('main.js leaves quitting to quitAfterStop');
 
   console.log(`\n✅ desktop window-close tests passed (${passed} checks)`);
 } finally {
