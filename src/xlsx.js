@@ -212,6 +212,81 @@ function columnOf(reference) {
 
 /* --------------------------------------------------------------------- read */
 
+/*
+ * The size of table this reads. A server list is tens of rows and columns; a
+ * few bytes can name a cell millions of columns away, and padding every row up
+ * to it used all the memory of the process.
+ */
+const MAX_COLUMNS = 1024;
+const MAX_ROWS = 100000;
+const MAX_CELLS = 2000000;
+
+const tableTooLarge = () => new Error(
+  `Spreadsheet too large: this reads up to ${MAX_ROWS} rows, ${MAX_COLUMNS} columns and ${MAX_CELLS} cells`);
+
+/**
+ * What follows each match of `opening`, up to the next one, one piece at a time.
+ *
+ * @param {string} xml
+ * @param {RegExp} opening - A global expression
+ */
+function* sections(xml, opening) {
+  let match = opening.exec(xml);
+  while (match) {
+    const from = opening.lastIndex;
+    const next = opening.exec(xml);
+    yield xml.slice(from, next ? next.index : xml.length);
+    match = next;
+  }
+}
+
+/**
+ * Every `<name …>` element of `xml`, found in one pass.
+ *
+ * A regular expression over the whole text started again from each tag that
+ * never closes, so a few hundred kilobytes of `<t>` took minutes to read. This
+ * only moves forward.
+ *
+ * @param {string} xml
+ * @param {string} name
+ * @returns {Generator<{attributes: string, body: string, closed: boolean}>}
+ *   `body` is empty for `<name/>`; for an element that never closes it is the
+ *   rest of the text, and `closed` is false.
+ */
+function* elements(xml, name) {
+  const opening = new RegExp(`<${name}(?=[\\s/>])`, 'g');
+  const closing = `</${name}>`;
+  while (opening.exec(xml)) {
+    const from = opening.lastIndex;
+    const end = xml.indexOf('>', from);
+    if (end < 0) return;
+    if (xml[end - 1] === '/') {
+      yield { attributes: xml.slice(from, end - 1), body: '', closed: true };
+      opening.lastIndex = end + 1;
+      continue;
+    }
+    const at = xml.indexOf(closing, end + 1);
+    yield { attributes: xml.slice(from, end), body: xml.slice(end + 1, at < 0 ? xml.length : at), closed: at >= 0 };
+    if (at < 0) return;
+    opening.lastIndex = at + closing.length;
+  }
+}
+
+/** The text of a string item or an inline string, which can be split across runs. */
+function textOf(xml) {
+  const parts = [];
+  for (const run of elements(xml, 't')) {
+    if (run.closed) parts.push(unescape(run.body));
+  }
+  return parts.join('');
+}
+
+/** What the first `<v>` of a cell holds. */
+function valueOf(xml) {
+  for (const value of elements(xml, 'v')) return value.closed ? value.body : '';
+  return '';
+}
+
 /**
  * Read the first worksheet as rows of strings.
  *
@@ -227,11 +302,7 @@ export function readSheet(buf) {
   const shared = [];
   const sharedXml = files.get('xl/sharedStrings.xml');
   if (sharedXml) {
-    for (const item of sharedXml.toString('utf8').split(/<si[\s>]/).slice(1)) {
-      // A string can be split across runs; concatenate every <t> in the item.
-      const parts = [...item.matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(m => unescape(m[1]));
-      shared.push(parts.join(''));
-    }
+    for (const item of sections(sharedXml.toString('utf8'), /<si[\s>]/g)) shared.push(textOf(item));
   }
 
   const sheetName = [...files.keys()].find(name => /^xl\/worksheets\/sheet\d+\.xml$/.test(name));
@@ -241,31 +312,43 @@ export function readSheet(buf) {
   /** @type {string[][]} */
   const rows = [];
   let width = 0;
+  // Rows with nothing in them are only kept when a row with a value follows: a
+  // sheet formatted far past its table is still the size of its table.
+  let blank = 0;
 
-  for (const rowXml of sheet.split(/<row[\s>]/).slice(1)) {
+  for (const rowXml of sections(sheet, /<row[\s>]/g)) {
     /** @type {string[]} */
     const row = [];
-    for (const cell of rowXml.matchAll(/<c\s([^>]*?)\/?>([\s\S]*?)(?:<\/c>|$)/g)) {
-      const attributes = cell[1];
-      const body = cell[2];
+    let next = 0;
+    for (const cell of elements(rowXml, 'c')) {
+      const { attributes, body } = cell;
       const reference = /r="([A-Z]+\d+)"/.exec(attributes)?.[1];
-      const index = reference ? columnOf(reference) : row.length;
+      const index = reference ? columnOf(reference) : next;
+      next = index + 1;
       const type = /t="([^"]+)"/.exec(attributes)?.[1];
 
       let value = '';
       if (type === 's') {
-        const at = Number(/<v>(\d+)<\/v>/.exec(body)?.[1]);
-        value = shared[at] ?? '';
+        const at = valueOf(body);
+        value = /^\d+$/.test(at) ? shared[Number(at)] ?? '' : '';
       } else if (type === 'inlineStr') {
-        value = [...body.matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(m => unescape(m[1])).join('');
+        value = textOf(body);
       } else {
-        value = unescape(/<v>([\s\S]*?)<\/v>/.exec(body)?.[1] ?? '');
+        value = unescape(valueOf(body));
       }
+      value = value.trim();
 
+      // An empty cell, such as one that only carries a style, widens nothing.
+      if (!value) continue;
+      if (index >= MAX_COLUMNS) throw tableTooLarge();
       while (row.length < index) row.push('');
-      row[index] = value.trim();
+      row[index] = value;
     }
+    if (!row.length) { blank++; continue; }
+    const count = rows.length + blank + 1;
     width = Math.max(width, row.length);
+    if (count > MAX_ROWS || count * width > MAX_CELLS) throw tableTooLarge();
+    for (; blank; blank--) rows.push([]);
     rows.push(row);
   }
 

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Import refuses an `.xlsx` that expands past 50 MB.** The reader unzipped whatever the file declared before looking at it: a 299 KB file became 300 MB in memory ([#192](https://github.com/bvisible/mcp-ssh-manager/pull/192), thanks @ofri-peretz).
+- **Import reads at most 100,000 rows, 1,024 columns and 2,000,000 cells, and says so.** One cell referenced far to the right (`ZZZZZ1`), in a file of a few hundred bytes, made every row 12 million columns wide until the process ran out of memory. Empty cells, and formatted rows below a table, do not count.
+- **An empty cell that only carries a style no longer swallows the next cell.** Excel writes it `<c r="A2" s="1"/>`; it was read as an opening tag, so the next column came out empty (an imported server could lose its host) and a number or a shared string landed one column to the left, the latter as its index.
+- **Tags that never close are read in one pass.** The time grew with the square of their number: 60,000 unclosed `<t>` took 2 s to read, and take 1 ms.
+
 ## [4.4.5] - 2026-12-02
 
 **A security release: upgrade if you use `readonly` mode.** The built-in list of `readonly` mode only knew a command
