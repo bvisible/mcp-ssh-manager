@@ -7,7 +7,7 @@
  * one publishes. Showing a stale list would be worse than saying so.
  */
 import { useEffect, useState } from 'react';
-import { AlertTriangle, KeyRound, Layers, Loader2, Monitor, Moon, Network, Palette, Pencil, Play, Plus, Sun, Trash2 } from 'lucide-react';
+import { AlertTriangle, Bot, Info, KeyRound, Layers, Loader2, Lock, Monitor, Moon, Network, Palette, Pencil, Play, Plus, RefreshCw, Sun, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils';
 import { VaultPanel } from '@/components/VaultPanel';
 import { AgentsPanel } from '@/components/AgentsPanel';
 import { UpdatesPanel } from '@/components/UpdatesPanel';
+import { AboutPanel } from '@/components/AboutPanel';
 import { useAppUpdate } from '@/stores/appUpdate.store';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { inDesktopApp, needsTitleBarRoom } from '@/lib/desktop';
@@ -30,6 +31,21 @@ import { readPreference, writePreference } from '@/lib/preferences';
 
 /** A tab's own height, so a wrapped row keeps the size of the first. */
 const TAB = 'h-7 flex-none';
+/** A tab's icon, where all the tabs still fit on one row with it; their names say the same without. */
+const TAB_ICON = 'hidden @min-[62rem]:block';
+
+/** What a screen of settings is for: its name, one sentence, and its own buttons. */
+function Section({ title, hint, children }: { title: React.ReactNode; hint: string; children?: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
+      <div className="min-w-0 flex-1 basis-64">
+        <h2 className="text-base font-semibold">{title}</h2>
+        <p className="mt-0.5 text-sm text-muted-foreground">{hint}</p>
+      </div>
+      {children}
+    </div>
+  );
+}
 
 const THEMES: { id: ThemeMode; label: string; hint: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'system', label: 'Match the desktop', hint: 'follows your system setting, including when it changes', icon: Monitor },
@@ -62,9 +78,9 @@ function ThemePicker() {
                 : 'border-border bg-card hover:bg-card-hover'
             )}
           >
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-x-2">
               <Icon className={cn('h-4 w-4', active ? 'text-primary' : 'text-muted-foreground')} />
-              <span className="text-sm font-medium">{tr(theme.label)}</span>
+              <span className="whitespace-nowrap text-sm font-medium">{tr(theme.label)}</span>
               {theme.id === 'system' && (
                 <span className="ml-auto shrink-0 whitespace-nowrap text-[10px] text-muted-foreground">{resolved === 'dark' ? tr('currently dark') : tr('currently light')}</span>
               )}
@@ -108,7 +124,7 @@ function WindowBehavior() {
           checked={keepInTray}
           onChange={event => toggle(event.target.checked)}
           aria-describedby="close-to-tray-hint"
-          className="mt-0.5 h-3.5 w-3.5 shrink-0"
+          className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-primary"
         />
         <span className="font-medium">
           {tr("Keep running in the background when the window is closed")}
@@ -155,7 +171,7 @@ function Thresholds() {
           type="checkbox"
           checked={limits.enabled}
           onChange={e => update({ enabled: e.target.checked })}
-          className="h-3.5 w-3.5"
+          className="h-3.5 w-3.5 accent-primary"
         />{tr("Point out machines over these levels")}<span className="text-xs text-muted-foreground">
           {/* Said plainly: nothing runs on a timer, here or on the servers. */}{tr("— checked when you probe, never in the background")}</span>
         {saving && <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />}
@@ -163,7 +179,7 @@ function Thresholds() {
 
       <div className="grid grid-cols-3 gap-3">
         {([['cpu', 'CPU'], ['memory', 'Memory'], ['disk', 'Disk']] as const).map(([key, label]) => (
-          <div key={key} className="grid gap-1">
+          <label key={key} className="grid gap-1">
             <span className="text-xs text-muted-foreground">{tr(label)}</span>
             <div className="flex items-center gap-1">
               <Input
@@ -177,7 +193,7 @@ function Thresholds() {
               />
               <span className="text-xs text-muted-foreground">%</span>
             </div>
-          </div>
+          </label>
         ))}
       </div>
     </div>
@@ -259,29 +275,30 @@ export function OptionsPage() {
       {/* Five settings screens' worth of controls used to be one column you
           scrolled through, which made "where is the thing I came for" a reading
           exercise. Tabs answer it before you scroll. */}
-      <Tabs value={tab} onValueChange={setOptionsTab} className="flex min-h-0 flex-1 flex-col">
+      <Tabs value={tab} onValueChange={setOptionsTab} className="@container flex min-h-0 flex-1 flex-col">
         {/* Wraps in a narrow window. The list's one-row height and the tabs'
             "fill the list" height are both overridden, under the same variant
             the component sets them with, or a second row falls outside the
             list and over the panel below. */}
         <TabsList className="mx-6 mt-4 w-fit max-w-[calc(100%-3rem)] shrink-0 flex-wrap justify-start group-data-[orientation=horizontal]/tabs:h-auto">
-          <TabsTrigger value="appearance" className={TAB}>{tr("Appearance")}</TabsTrigger>
-          <TabsTrigger value="vault" className={TAB}>{tr("Vault")}</TabsTrigger>
-          <TabsTrigger value="agents" className={TAB}>{tr("AI tools")}</TabsTrigger>
+          <TabsTrigger value="appearance" className={TAB}><Palette aria-hidden="true" className={TAB_ICON} />{tr("Appearance")}</TabsTrigger>
+          <TabsTrigger value="vault" className={TAB}><Lock aria-hidden="true" className={TAB_ICON} />{tr("Vault")}</TabsTrigger>
+          <TabsTrigger value="agents" className={TAB}><Bot aria-hidden="true" className={TAB_ICON} />{tr("AI tools")}</TabsTrigger>
+          <TabsTrigger value="alerts" className={TAB}><AlertTriangle aria-hidden="true" className={TAB_ICON} />{tr("Alerts")}</TabsTrigger>
+          <TabsTrigger value="groups" className={TAB}><Layers aria-hidden="true" className={TAB_ICON} />{tr("Groups")}</TabsTrigger>
+          <TabsTrigger value="tunnels" className={TAB}><Network aria-hidden="true" className={TAB_ICON} />{tr("Tunnels")}</TabsTrigger>
+          <TabsTrigger value="hosts" className={TAB}><KeyRound aria-hidden="true" className={TAB_ICON} />{tr("Known hosts")}</TabsTrigger>
+          {/* Last on purpose: neither is a setting. */}
           {appUpdate && (
-            <TabsTrigger value="updates" className={TAB}>{tr("Updates")}{updateWaiting && <span role="img" aria-label={tr("update available")} className="h-1.5 w-1.5 rounded-full bg-primary" />}
+            <TabsTrigger value="updates" className={TAB}><RefreshCw aria-hidden="true" className={TAB_ICON} />{tr("Updates")}{updateWaiting && <span role="img" aria-label={tr("update available")} className="h-1.5 w-1.5 rounded-full bg-primary" />}
             </TabsTrigger>
           )}
-          <TabsTrigger value="alerts" className={TAB}>{tr("Alerts")}</TabsTrigger>
-          <TabsTrigger value="groups" className={TAB}>{tr("Groups")}</TabsTrigger>
-          <TabsTrigger value="tunnels" className={TAB}>{tr("Tunnels")}</TabsTrigger>
-          <TabsTrigger value="hosts" className={TAB}>{tr("Known hosts")}</TabsTrigger>
+          <TabsTrigger value="about" className={TAB}><Info aria-hidden="true" className={TAB_ICON} />{tr("About")}</TabsTrigger>
         </TabsList>
 
         <div className="min-h-0 flex-1 overflow-y-auto p-6">
-        <TabsContent value="appearance" className="mt-0 space-y-4">
-          <h2 className="mb-2 flex items-center gap-2 text-xs font-medium tracking-wider uppercase">
-            <Palette className="h-3.5 w-3.5" />{tr("Appearance")}</h2>
+        <TabsContent value="appearance" className="mt-0 max-w-3xl space-y-4">
+          <Section title={tr("Appearance")} hint={tr("How this window looks and behaves on this machine.")} />
           {/* The label and the options are multilingual on purpose, and never go
               through tr(): somebody who landed in the wrong language must be
               able to find this in the language they do read. Both come from the
@@ -305,22 +322,19 @@ export function OptionsPage() {
 
         <TabsContent value="agents" className="mt-0"><AgentsPanel /></TabsContent>
 
-        <TabsContent value="updates" className="mt-0"><UpdatesPanel /></TabsContent>
-
-        <TabsContent value="alerts" className="mt-0 space-y-4">
-          <h2 className="mb-2 flex items-center gap-2 text-xs font-medium tracking-wider uppercase">
-            <AlertTriangle className="h-3.5 w-3.5" />{tr("Alert thresholds")}</h2>
+        <TabsContent value="alerts" className="mt-0 max-w-3xl space-y-4">
+          <Section title={tr("Alert thresholds")} hint={tr("The levels the Health screen warns you about.")} />
           <Thresholds />
         </TabsContent>
 
-        <TabsContent value="groups" className="mt-0 space-y-4">
-          <div className="mb-2 flex items-center gap-2">
-            <h2 className="flex items-center gap-2 text-xs font-medium tracking-wider uppercase">
-              <Layers className="h-3.5 w-3.5" />{tr("Groups")}<span className="text-muted-foreground">({options.groups.length})</span>
-            </h2>
-            <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setCreating(true)}>
+        <TabsContent value="groups" className="mt-0 max-w-3xl space-y-4">
+          <Section
+            title={<>{tr("Groups")} <span className="font-normal text-muted-foreground">({options.groups.length})</span></>}
+            hint={tr("Run one command on every server of a group, from here or from your AI tools.")}
+          >
+            <Button variant="outline" size="sm" onClick={() => setCreating(true)}>
               <Plus className="h-3.5 w-3.5" />{tr("New group")}</Button>
-          </div>
+          </Section>
 
           {run && (
             <div className="mb-2 rounded-md border border-border bg-muted px-3 py-1.5 text-xs">{tr('Running on {{group}} — {{done}} of {{total}}', { group: run.group, done: run.done ?? 0, total: run.total ?? 0 })}
@@ -412,9 +426,8 @@ export function OptionsPage() {
           </div>
         </TabsContent>
 
-        <TabsContent value="tunnels" className="mt-0 space-y-4">
-          <h2 className="mb-2 flex items-center gap-2 text-xs font-medium tracking-wider uppercase">
-            <Network className="h-3.5 w-3.5" />{tr("Tunnels")}</h2>
+        <TabsContent value="tunnels" className="mt-0 max-w-3xl space-y-4">
+          <Section title={tr("Tunnels")} hint={tr("Port forwards your AI tools opened over SSH.")} />
           {options.tunnels.length === 0 ? (
             <p className="text-xs text-muted-foreground">
               {options.tunnelsStale
@@ -432,18 +445,19 @@ export function OptionsPage() {
           )}
         </TabsContent>
 
-        <TabsContent value="hosts" className="mt-0 space-y-4">
-          <div className="mb-2 flex items-center gap-2">
-            <h2 className="flex items-center gap-2 text-xs font-medium tracking-wider uppercase">
-              <KeyRound className="h-3.5 w-3.5" />{tr("Known hosts")}<span className="text-muted-foreground">({options.hostKeys.length})</span>
-            </h2>
+        <TabsContent value="hosts" className="mt-0 max-w-3xl space-y-4">
+          <Section
+            title={<>{tr("Known hosts")} <span className="font-normal text-muted-foreground">({options.hostKeys.length})</span></>}
+            hint={tr("Your SSH known_hosts file. A machine whose key has changed is refused until you forget its entry.")}
+          >
             <input
               value={filter}
               onChange={e => setFilter(e.target.value)}
+              aria-label={tr("Filter")}
               placeholder={tr("Filter")}
-              className="ml-auto h-7 w-48 rounded-md border border-input bg-transparent px-2 text-xs focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+              className="h-7 w-48 rounded-md border border-input bg-transparent px-2 text-xs focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
             />
-          </div>
+          </Section>
 
           <div className="overflow-hidden rounded-lg border border-border">
             {matching.slice(0, 200).map(entry => {
@@ -505,6 +519,10 @@ export function OptionsPage() {
             )}
           </div>
         </TabsContent>
+
+        <TabsContent value="updates" className="mt-0"><UpdatesPanel /></TabsContent>
+
+        <TabsContent value="about" className="mt-0"><AboutPanel engineVersion={options.version} /></TabsContent>
         </div>
       </Tabs>
 

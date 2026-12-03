@@ -25,6 +25,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { needsTitleBarRoom, hasOverlayControls } from '@/lib/desktop'
 import { ConnectionBadge } from '@/components/layout/ConnectionStatus'
 import { tr, useLocale } from '@/lib/i18n'
+import { BrandMark } from '@/components/BrandMark'
 
 type NavItem = { id: ViewId; label: string; icon: React.ComponentType<{ className?: string }> }
 
@@ -54,20 +55,6 @@ function getInitials(name: string): string {
   const words = name.trim().split(/\s+/)
   if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase()
   return name.slice(0, 2).charAt(0).toUpperCase() + name.slice(1, 2).toLowerCase()
-}
-
-/** The application icon, drawn rather than loaded: it has to be crisp at 24px. */
-function BrandMark() {
-  useLocale();
-  return (
-    <svg width="24" height="24" viewBox="0 0 28 28" aria-hidden="true" className="shrink-0 text-foreground">
-      {/* The ring is the text colour at low opacity: invisible on the light
-          rail, and what keeps the black tile from vanishing into the dark one. */}
-      <rect x="0.5" y="0.5" width="27" height="27" rx="6.5" fill="#141413" stroke="currentColor" strokeOpacity="0.18" />
-      <polyline points="8.5 9 13.5 14 8.5 19" fill="none" stroke="#E0611A" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-      <line x1="15.5" y1="19.5" x2="20.5" y2="19.5" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" />
-    </svg>
-  )
 }
 
 export function Sidebar() {

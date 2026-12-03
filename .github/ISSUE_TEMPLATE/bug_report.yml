@@ -10,7 +10,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: Output of `ssh-manager --version`, or the version shown in Options → Updates in the desktop app.
+      description: Output of `ssh-manager --version`, or the version shown in Options → About (Options → Updates in older desktop apps).
       placeholder: 4.0.0
     validations:
       required: true

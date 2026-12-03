@@ -642,6 +642,8 @@ export const groups = {
 };
 
 export interface Options {
+  /** The version of the engine serving the interface. */
+  version: string;
   groups: Group[];
   hostKeys: {
     host: string;

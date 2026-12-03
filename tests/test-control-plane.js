@@ -496,6 +496,11 @@ async function testOptionsAndHostKeys() {
   assert.ok(Array.isArray(body.hostKeys), 'hostKeys must be an array even when known_hosts is absent');
   ok('options are served, with empty arrays rather than errors when nothing exists');
 
+  // About shows it, in a browser tab as in the desktop application.
+  const packaged = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+  assert.strictEqual(body.version, packaged, 'the version of the engine serving the interface');
+  ok('options say which version is serving them');
+
   // The server form warns when an agent key is chosen and there is no agent to answer: it needs to
   // know whether this process can see one. Read at request time, so it follows the environment.
   const agentBefore = process.env.SSH_AUTH_SOCK;

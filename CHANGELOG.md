@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Options → About.** The version you run, in a browser tab as in the desktop application, and the way to the documentation, the release notes, the discussions, a bug report (with the version filled in), a private security report and the source.
+
+### Changed
+
+- **Options reads in a calmer order.** Updates now comes after every setting, just before About; it was fourth. Each tab has an icon, each screen of settings says in one sentence what it is for, they share the same width, and their checkboxes take the interface's colour.
+
 ## [4.4.6] - 2026-12-03
 
 **Copying from a shell works on Windows and Linux, and the `.xlsx` import is bounded.** One change of habit on
