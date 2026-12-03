@@ -7,9 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.4.7] - 2026-12-03
+
+**A security fix: `ssh_deploy` now stays inside the transfer root.** Only servers with a `TRANSFER_ROOT` were
+affected, and for them a file outside the root is now refused. The desktop application also quits when the system
+asks it to, and Options gains an About tab.
+
 ### Security
 
-- **`ssh_deploy` now stays inside the transfer root.** On a server with a `TRANSFER_ROOT`, `ssh_upload`, `ssh_download` and `ssh_sync` kept their local side in that folder, but `ssh_deploy` read any local file and sent it to the server. It now checks every file before sending the first one, and a relative path is read from the root, as for an upload. If you deploy from another folder on such a server, move the files into the root or point the root at that folder. Servers without a `TRANSFER_ROOT` are unchanged, and `readonly` and `restricted` servers already refused `ssh_deploy`. Affects 4.3.4 to 4.4.6 (GHSA-w6p4-h278-pj6q, reported by @nicholaswilliamsons09).
+- **`ssh_deploy` now stays inside the transfer root.** On a server with a `TRANSFER_ROOT`, `ssh_upload`, `ssh_download` and `ssh_sync` kept their local side in that folder, but `ssh_deploy` read any local file and sent it to the server. It now checks every file before sending the first one, and a relative path is read from the root, as for an upload. If you deploy from another folder on such a server, move the files into the root or point the root at that folder. Servers without a `TRANSFER_ROOT` are unchanged, and `readonly` and `restricted` servers already refused `ssh_deploy`. Affects 4.3.4 to 4.4.6 ([GHSA-w6p4-h278-pj6q](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-w6p4-h278-pj6q), high, reported by @nicholaswilliamsons09).
 
 ### Added
 

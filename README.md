@@ -25,7 +25,7 @@
 [![Desktop app downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fbvisible%2Fmcp-ssh-manager%2Fstats%2Fdesktop.json&style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/latest)
 [![GitHub stars](https://img.shields.io/github/stars/bvisible/mcp-ssh-manager?style=flat-square&color=c04500)](https://github.com/bvisible/mcp-ssh-manager/stargazers)
 [![MCP Toplist](https://mcptoplist.com/badge/io.github.bvisible%2Fmcp-ssh-manager.svg)](https://mcptoplist.com/server/io.github.bvisible%2Fmcp-ssh-manager)
-[![Version](https://img.shields.io/badge/release-4.4.6-c04500?style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.6)
+[![Version](https://img.shields.io/badge/release-4.4.7-c04500?style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.7)
 [![Claude Code](https://img.shields.io/badge/Claude_Code-Compatible-5A67D8?style=flat-square&logo=anthropic)](https://claude.ai/code)
 [![OpenAI Codex](https://img.shields.io/badge/OpenAI_Codex-Compatible-00A67E?style=flat-square&logo=openai)](https://openai.com/codex)
 [![MCP](https://img.shields.io/badge/MCP-Server-orange?style=flat-square)](https://modelcontextprotocol.io)
@@ -58,9 +58,9 @@ An MCP SSH server is the most dangerous tool you can hand an agent: a shell on m
 
 ## Choose your workspace
 
-**Desktop application (`4.4.6`):** one installation with its own runtime,
+**Desktop application (`4.4.7`):** one installation with its own runtime,
 terminal, file browser and server settings. No separate Node.js or npm
-installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.6):
+installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.7):
 
 | Platform | File | Signature |
 |---|---|---|
@@ -68,7 +68,7 @@ installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases
 | Windows x64 / arm64 | `…-setup.exe` | **Not code-signed yet.** Windows shows *"Windows protected your PC"*: *More info → Run anyway*. Check the file against the SHA-256 in `release-manifest-win32.json` on the release (`ssh-manager app` does it for you). Signing comes in a later release. |
 | Linux x64 | `.deb`, `.AppImage` | Unsigned, as Linux packages usually are |
 
-**Already using npm / the CLI?** `npm update -g mcp-ssh-manager` brings 4.4.6,
+**Already using npm / the CLI?** `npm update -g mcp-ssh-manager` brings 4.4.7,
 and the V4 engine runs without an interface, from your existing `.env`, TOML or
 process variables — no automatic import, no forced wizard, no approval prompt
 unless you enable one per server. The one behaviour that tightens is **SSH
@@ -721,6 +721,8 @@ The hero animation ships twice, light and dark, swapped by `<picture>` on `prefe
 ---
 
 ## What's new
+
+**[4.4.7](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.7) — a security fix: `ssh_deploy` ignored the transfer root.** On a server with a `TRANSFER_ROOT`, a deploy could send any file of your machine to that server ([GHSA-w6p4-h278-pj6q](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-w6p4-h278-pj6q), high). It now refuses a file outside the root, as an upload does. Servers without a `TRANSFER_ROOT` are unaffected. Reported by @nicholaswilliamsons09. Also in this version: Options gains an About tab and reads in a calmer order, and the desktop application now quits when the system asks it to.
 
 **[4.4.6](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.6) — copying from a shell works on Windows and Linux, and the `.xlsx` import is bounded.** Ctrl+Shift+C copies the selection; on Windows, Ctrl+C copies it too when something is selected and interrupts when nothing is, as in Windows Terminal. A right click in the desktop application opens a menu to copy and paste. An imported spreadsheet can no longer exhaust memory, and a styled empty cell no longer swallows the next one. Reported by @addy87; the first import limit is @ofri-peretz's work.
 
