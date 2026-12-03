@@ -16,6 +16,7 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { useTheme } from '@/stores/theme';
 import { TERMINAL_THEME } from '@/lib/terminal-theme';
+import { attachCopyKeys } from '@/lib/terminal-copy';
 
 export function TerminalOutput({ content, rows }: { content: string; rows?: number }) {
   // Sized to what there is to show, within reason. A fixed height leaves a
@@ -48,6 +49,7 @@ export function TerminalOutput({ content, rows }: { content: string; rows?: numb
     const fit = new FitAddon();
     instance.loadAddon(fit);
     instance.open(host.current);
+    attachCopyKeys(instance, { readOnly: true });
     fit.fit();
     term.current = { term: instance, fit };
     written.current = '';

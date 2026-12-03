@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Import reads at most 100,000 rows, 1,024 columns and 2,000,000 cells, and says so.** One cell referenced far to the right (`ZZZZZ1`), in a file of a few hundred bytes, made every row 12 million columns wide until the process ran out of memory. Empty cells, and formatted rows below a table, do not count.
 - **An empty cell that only carries a style no longer swallows the next cell.** Excel writes it `<c r="A2" s="1"/>`; it was read as an opening tag, so the next column came out empty (an imported server could lose its host) and a number or a shared string landed one column to the left, the latter as its index.
 - **Tags that never close are read in one pass.** The time grew with the square of their number: 60,000 unclosed `<t>` took 2 s to read, and take 1 ms.
+- **Copying from a shell works on Windows and Linux** ([#195](https://github.com/bvisible/mcp-ssh-manager/issues/195), reported by @addy87). Ctrl+Shift+C copies the selection. On Windows, Ctrl+C copies it too when something is selected, then drops the selection; with nothing selected it interrupts, as before. On Linux Ctrl+C still interrupts, except in the read-only output panels, where it copies. macOS keys are unchanged.
+- **A right click in the desktop application opens a menu** to copy and paste (and cut and select all in a text field), in a shell as elsewhere. It did nothing.
 
 ## [4.4.5] - 2026-12-02
 

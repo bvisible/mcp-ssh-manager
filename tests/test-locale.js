@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { languageForLocale, nativeLanguage, nativeLanguages, nativeText } from '../desktop/electron/locale.mjs';
-import { applicationMenuTemplate } from '../desktop/electron/native-menu.mjs';
+import { applicationMenuTemplate, contextMenuTemplate } from '../desktop/electron/native-menu.mjs';
 import { installerLocaleFor } from '../scripts/language.mjs';
 
 const read = relative => fs.readFileSync(new URL('../' + relative, import.meta.url), 'utf8');
@@ -96,6 +96,21 @@ try {
   assert.equal(flattenMenu(applicationMenuTemplate({ isMac: true, language: 'zh-CN' })).find(entry => entry.role === 'help').label, '帮助');
   assert.equal(flattenMenu(applicationMenuTemplate({ isMac: true, language: 'zh-CN' })).find(entry => entry.role === 'quit').label, '退出 SSH Manager');
   assert.equal(flattenMenu(applicationMenuTemplate({ isMac: true, language: 'ja' })).find(entry => entry.role === 'help').label, 'ヘルプ');
+
+  // A right click: an application window shows no menu unless one is built.
+  const editFlags = { canCut: false, canCopy: false, canPaste: true, canSelectAll: true };
+  const rightClick = (params, language = 'en') => contextMenuTemplate({ isEditable: false, selectionText: '', editFlags, ...params }, language);
+  const shape = menu => menu.map(entry => entry.role ? `${entry.role}:${entry.enabled}` : entry.type);
+  assert.deepEqual(shape(rightClick({ isEditable: true })), ['cut:false', 'copy:false', 'paste:true', 'separator', 'selectAll:true'],
+    'a text field, or a terminal with nothing selected, offers paste');
+  assert.deepEqual(shape(rightClick({ selectionText: 'uptime', editFlags: { ...editFlags, canCopy: true } })), ['copy:true']);
+  assert.deepEqual(rightClick({}), [], 'nothing to edit and nothing selected: no menu');
+  const english = rightClick({ isEditable: true });
+  for (const language of languages) {
+    rightClick({ isEditable: true }, language).forEach((entry, i) => {
+      if (entry.label) assert.notEqual(entry.label, english[i].label, english[i].label + ' has a ' + language + ' label');
+    });
+  }
 
   // Every sentence the application passes to its text() helper has a translated entry.
   const catalogue = Object.fromEntries(languages.map(language => [language, JSON.parse(read(`desktop/electron/native.${language}.json`))]));

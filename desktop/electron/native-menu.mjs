@@ -42,3 +42,31 @@ export function applicationMenuTemplate({ isMac, onOpenBrowser, onCheckUpdates, 
     ] },
   ];
 }
+
+/**
+ * The menu of a right click, in a text field or on selected text.
+ *
+ * A browser tab has one of its own. A window of the application has none unless
+ * it builds it, so a right click did nothing, in a terminal included, where
+ * Windows users expect it to copy and paste.
+ *
+ * @param {{isEditable: boolean, selectionText: string,
+ *   editFlags: {canCut: boolean, canCopy: boolean, canPaste: boolean, canSelectAll: boolean}}} params
+ *   What Electron's `context-menu` event reports.
+ * @param {string} [language]
+ * @returns {Array<{role?: any, label?: string, enabled?: boolean, type?: 'separator'}>}
+ *   Empty where there is nothing to edit or to copy.
+ */
+export function contextMenuTemplate({ isEditable, selectionText, editFlags }, language = nativeLanguage()) {
+  if (!isEditable && !selectionText) return [];
+  const item = (role, label, enabled) => ({ role, label: nativeText(label, {}, language), enabled });
+  const copy = item('copy', 'Copy', editFlags.canCopy);
+  if (!isEditable) return [copy];
+  return [
+    item('cut', 'Cut', editFlags.canCut),
+    copy,
+    item('paste', 'Paste', editFlags.canPaste),
+    { type: 'separator' },
+    item('selectAll', 'Select All', editFlags.canSelectAll),
+  ];
+}

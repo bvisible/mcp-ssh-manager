@@ -31,7 +31,7 @@ import electronUpdater from 'electron-updater';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { localShellLaunch, localShellName } from './local-shell.mjs';
 import { nativeLanguage, nativeText } from './locale.mjs';
-import { applicationMenuTemplate } from './native-menu.mjs';
+import { applicationMenuTemplate, contextMenuTemplate } from './native-menu.mjs';
 import { shouldQuitOnWindowAllClosed } from './window-close.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -304,6 +304,11 @@ function createWindow(url) {
       event.preventDefault();
       void shell.openExternal(target);
     }
+  });
+
+  mainWindow.webContents.on('context-menu', (_event, params) => {
+    const template = contextMenuTemplate(params, nativeLang());
+    if (template.length) Menu.buildFromTemplate(template).popup({ window: mainWindow ?? undefined });
   });
 
   // The page has to reserve room for the window buttons, which a hidden title

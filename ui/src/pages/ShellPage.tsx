@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { shells, type ShellHandle } from '@/lib/api';
 import { useTheme } from '@/stores/theme';
 import { TERMINAL_THEME } from '@/lib/terminal-theme';
+import { attachCopyKeys } from '@/lib/terminal-copy';
 import { CommandsDropdown } from '@/components/commands/CommandsDropdown';
 import { CommandDialog } from '@/components/commands/CommandDialog';
 import { tr, useLocale } from '@/lib/i18n';
@@ -43,6 +44,7 @@ export function ShellPage({ server, local = false, hidden = false }:
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(host);
+    attachCopyKeys(term);
     fit.fit();
     termRef.current = { term, fit, handle: null };
 
