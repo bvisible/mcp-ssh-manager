@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.4.6] - 2026-12-03
+
+**Copying from a shell works on Windows and Linux, and the `.xlsx` import is bounded.** One change of habit on
+Windows: with text selected in a shell, Ctrl+C now copies it instead of interrupting, as Windows Terminal does.
+With nothing selected it interrupts, as before.
+
 ### Fixed
 
 - **Import refuses an `.xlsx` that expands past 50 MB.** The reader unzipped whatever the file declared before looking at it: a 299 KB file became 300 MB in memory ([#192](https://github.com/bvisible/mcp-ssh-manager/pull/192), thanks @ofri-peretz).
