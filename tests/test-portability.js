@@ -203,6 +203,25 @@ function testImportIsAdditive() {
   ok('import is additive: nothing is overwritten and nothing is lost to a name clash');
 }
 
+function testOversizedArchiveIsRefused() {
+  // A cell of 60 MB of one letter deflates to a few dozen kilobytes: the shape
+  // of a file that is small on disk and enormous once read.
+  const big = writeSheet([['name'], ['a'.repeat(60 * 1024 * 1024)]]);
+  assert.ok(big.length < 1024 * 1024, 'the fixture is small on disk');
+  assert.throws(() => readSheet(big), /more than 50 MB/,
+    'an archive whose declared size is past the limit is refused before inflating');
+
+  // The same file with every declared size zeroed: the limit must still hold
+  // while inflating, since a declared size is only what the file says.
+  const lying = Buffer.from(big);
+  for (let i = 0; i + 4 <= lying.length; i++) {
+    if (lying.readUInt32LE(i) === 0x02014b50) lying.writeUInt32LE(0, i + 24);
+  }
+  assert.throws(() => readSheet(lying), /more than 50 MB/,
+    'an archive that understates its size is still stopped at the limit');
+  ok('an archive that expands past 50 MB is refused, whatever it declares');
+}
+
 function main() {
   try {
     testSpreadsheetRoundTrip();
@@ -215,6 +234,7 @@ function main() {
     testHostShorthands();
     testNoSecretEverLeaves();
     testImportIsAdditive();
+    testOversizedArchiveIsRefused();
     console.log(`\n✅ portability tests passed (${passed} checks)`);
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
