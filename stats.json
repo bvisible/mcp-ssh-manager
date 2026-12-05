@@ -1,0 +1,13 @@
+{
+  "updated": "2026-12-05T05:27:14.123Z",
+  "npm": 64944,
+  "desktop": 1443,
+  "github": {
+    "installer": 1131,
+    "appUpdate": 312,
+    "tarball": 58,
+    "updateFeed": 4088,
+    "other": 1030
+  },
+  "total": 66445
+}
