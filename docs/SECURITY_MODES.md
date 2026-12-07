@@ -173,6 +173,37 @@ folder named, not what rsync does inside it.
 If you download to a folder of your own from a `readonly` or `restricted` server, set
 `TRANSFER_ROOT` to that folder.
 
+### What no transfer writes: SSH Manager's own files
+
+Whatever the mode and whatever the transfer root, `ssh_download` and an `ssh_sync` pull
+never write a file the engine obeys or runs:
+
+- everything in `~/.ssh-manager` (or `SSH_MANAGER_HOME`), except its `transfers/` folder;
+- the vault, its key and the settings beside it, the `.env`, TOML and groups files the
+  engine reads, a relocated `known_hosts` and the approval sockets, wherever they are;
+- the code that runs: the engine, the `ssh-manager` command, the approval interface, the
+  desktop application that carries them, Node itself and every folder it searches for
+  modules.
+
+A link, a relative path, `..` or another spelling that leads to one of them is refused
+too. A `TRANSFER_ROOT` set to a folder inside the manager folder opens that folder; one
+that contains the manager folder opens nothing in it.
+
+What a pull writes is chosen by the server, which need not honour an exclusion. So
+nothing is filtered out:
+
+- a pull is refused into a folder that holds one of these files, your home directory for
+  instance: name a subfolder;
+- it is refused into a folder from which a symbolic link, direct or through linked
+  folders, leads to one of them or to a folder above them, and into one holding a folder
+  that can be written but not listed;
+- a pull copies no symbolic link: rsync would write through a link it had just been sent.
+
+This is not a sandbox for the rest of your machine. A server in `unrestricted` mode with
+no `TRANSFER_ROOT` can still write your shell start-up files, `~/.ssh`, other programs of
+yours or your MCP client's settings, and read any file you can read. Give it a
+`TRANSFER_ROOT` if the agent must not.
+
 ## Audit log
 
 When `AUDIT_LOG` (`.env`) or `audit_log` (TOML) is set to a file path, every
@@ -272,7 +303,8 @@ forward, which opens a port on the server, are refused. Up to 4.4.7 these modes 
 not look at tunnels at all. Approval `destructive` asks before a tunnel opens.
 
 **Not gated** (pure reads or local-only state — no remote effect to block; the
-local side of `ssh_download` is held to the transfer root, see above):
+local side of `ssh_download` is held to the transfer root, and never reaches SSH Manager's
+own files, see above):
 `ssh_list_servers`, `ssh_download`, `ssh_tail`, `ssh_monitor`, `ssh_history`,
 `ssh_health_check`, `ssh_service_status`, `ssh_db_list`, `ssh_db_query`
 (one SELECT run in a read-only transaction; for MongoDB a filter document,

@@ -59,6 +59,24 @@ function configuresServers(file) {
 }
 
 /**
+ * The .env files tried in turn when no variable names one. The `.env` of the
+ * working directory is among them only when it is trusted (see envFileChoice).
+ * @param {string} projectRoot - The installed package
+ */
+function envSearch(projectRoot) {
+  const managerEnv = path.join(managerHome(), '.env');
+  const homeEnv = path.join(os.homedir(), '.env');
+  const installEnv = path.join(projectRoot, '.env');
+  const projectEnv = path.join(process.cwd(), '.env');
+  const trustProject = isOn(process.env.SSH_MANAGER_TRUST_PROJECT_ENV)
+    || [managerEnv, homeEnv, installEnv].some(file => sameFile(file, projectEnv));
+  return {
+    managerEnv, projectEnv, trustProject,
+    candidates: [managerEnv, ...(trustProject ? [projectEnv] : []), homeEnv, installEnv]
+  };
+}
+
+/**
  * Which .env the engine reads, and why.
  *
  * The same .env must be used by the MCP engine, CLI and optional control plane.
@@ -105,13 +123,7 @@ export function envFileChoice({
     }
     ignored = { variable: 'SSH_MANAGER_ENV', path: file };
   }
-  const managerEnv = path.join(managerHome(), '.env');
-  const homeEnv = path.join(os.homedir(), '.env');
-  const installEnv = path.join(projectRoot, '.env');
-  const projectEnv = path.join(process.cwd(), '.env');
-  const trustProject = isOn(process.env.SSH_MANAGER_TRUST_PROJECT_ENV)
-    || [managerEnv, homeEnv, installEnv].some(file => sameFile(file, projectEnv));
-  const candidates = [managerEnv, ...(trustProject ? [projectEnv] : []), homeEnv, installEnv];
+  const { managerEnv, projectEnv, trustProject, candidates } = envSearch(projectRoot);
   const found = candidates.find(candidate => fs.existsSync(candidate));
   // Said only when it would have been read before: with a file in the manager home
   // the project's was never looked at, and a project .env that sets up no server
@@ -126,6 +138,21 @@ export function envFileChoice({
     ignored,
     skippedProject
   };
+}
+
+/**
+ * The .env files whose content the engine would obey, now or at its next start:
+ * the one in use and every one that would be read in its place once it exists.
+ * @param {ReturnType<typeof envFileChoice>} choice
+ * @param {{ projectRoot: string }} options
+ * @returns {string[]}
+ */
+export function obeyedEnvFiles(choice, { projectRoot }) {
+  if (choice.variable) return [choice.path];
+  const { candidates } = envSearch(projectRoot);
+  const used = candidates.findIndex(candidate => fs.existsSync(candidate));
+  const obeyed = used < 0 ? candidates : candidates.slice(0, used + 1);
+  return choice.ignored ? [choice.ignored.path, ...obeyed] : obeyed;
 }
 
 /**
