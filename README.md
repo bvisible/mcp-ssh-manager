@@ -25,7 +25,7 @@
 [![Desktop app downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fbvisible%2Fmcp-ssh-manager%2Fstats%2Fdesktop.json&style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/latest)
 [![GitHub stars](https://img.shields.io/github/stars/bvisible/mcp-ssh-manager?style=flat-square&color=c04500)](https://github.com/bvisible/mcp-ssh-manager/stargazers)
 [![MCP Toplist](https://mcptoplist.com/badge/io.github.bvisible%2Fmcp-ssh-manager.svg)](https://mcptoplist.com/server/io.github.bvisible%2Fmcp-ssh-manager)
-[![Version](https://img.shields.io/badge/release-4.4.8-c04500?style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.8)
+[![Version](https://img.shields.io/badge/release-4.4.9-c04500?style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.9)
 [![Claude Code](https://img.shields.io/badge/Claude_Code-Compatible-5A67D8?style=flat-square&logo=anthropic)](https://claude.ai/code)
 [![OpenAI Codex](https://img.shields.io/badge/OpenAI_Codex-Compatible-00A67E?style=flat-square&logo=openai)](https://openai.com/codex)
 [![MCP](https://img.shields.io/badge/MCP-Server-orange?style=flat-square)](https://modelcontextprotocol.io)
@@ -58,9 +58,9 @@ An MCP SSH server is the most dangerous tool you can hand an agent: a shell on m
 
 ## Choose your workspace
 
-**Desktop application (`4.4.8`):** one installation with its own runtime,
+**Desktop application (`4.4.9`):** one installation with its own runtime,
 terminal, file browser and server settings. No separate Node.js or npm
-installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.8):
+installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.9):
 
 | Platform | File | Signature |
 |---|---|---|
@@ -68,7 +68,7 @@ installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases
 | Windows x64 / arm64 | `…-setup.exe` | **Not code-signed yet.** Windows shows *"Windows protected your PC"*: *More info → Run anyway*. Check the file against the SHA-256 in `release-manifest-win32.json` on the release (`ssh-manager app` does it for you). Signing comes in a later release. |
 | Linux x64 | `.deb`, `.AppImage` | Unsigned, as Linux packages usually are |
 
-**Already using npm / the CLI?** `npm update -g mcp-ssh-manager` brings 4.4.8,
+**Already using npm / the CLI?** `npm update -g mcp-ssh-manager` brings 4.4.9,
 and the V4 engine runs without an interface, from your existing `.env`, TOML or
 process variables — no automatic import, no forced wizard, no approval prompt
 unless you enable one per server. The one behaviour that tightens is **SSH
@@ -721,6 +721,8 @@ The hero animation ships twice, light and dark, swapped by `<picture>` on `prefe
 ---
 
 ## What's new
+
+**[4.4.9](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.9) — a security fix: a transfer no longer rewrites SSH Manager's own settings, and a server cannot write outside the folder you pull into.** `ssh_download` could overwrite the vault, the hooks or the server configuration without a question ([GHSA-m2v5-gmvh-fr4g](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-m2v5-gmvh-fr4g), high). An `ssh_sync` pull let the server write elsewhere through a symbolic link it sent ([GHSA-6hxv-f7w2-f858](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-6hxv-f7w2-f858), high). Both are closed. A pull no longer copies symbolic links, and a pull into a folder that holds SSH Manager's files, such as your home directory, is refused: name a subfolder.
 
 **[4.4.8](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.8) — a security fix: the command you approve is the one that runs, and `readonly` and `restricted` keep tunnels on your machine.** An agent could rewrite a command alias while you were looking at the approval for it, and the server ran the new command ([GHSA-hv62-w4vq-89rp](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-hv62-w4vq-89rp), high). The alias is now read once. On a `readonly` or `restricted` server, `ssh_tunnel_create` refused nothing: it could listen on `0.0.0.0` or open a port on the server. Those two modes now allow only a tunnel on loopback, and approval `destructive` asks before a tunnel opens. Reported by @ucsurf.
 

@@ -5,7 +5,32 @@ All notable changes to MCP SSH Manager will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [4.4.9] - 2026-12-07
+
+**A security fix: a transfer can no longer rewrite SSH Manager's own settings, and a server can no longer write
+outside the folder you pull into.** One change you may notice: an `ssh_sync` pull no longer copies symbolic links.
+Details in [GHSA-m2v5-gmvh-fr4g](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-m2v5-gmvh-fr4g) and
+[GHSA-6hxv-f7w2-f858](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-6hxv-f7w2-f858).
+
+### Security
+
+- **A transfer no longer writes SSH Manager's own files.** On an `unrestricted` server with no `TRANSFER_ROOT`,
+  `ssh_download` wrote any local path, and approval `destructive` does not ask before a download. An agent could put a
+  file of its choosing on the server and download it over `vault.json`, which removed the approval, or over `hooks.json`
+  or `.env`, which ran a command on your machine. A `readonly` or `restricted` server whose `TRANSFER_ROOT` contained the
+  manager folder allowed the same. `ssh_download` and an `ssh_sync` pull now refuse these files in every mode. Affects
+  every release from 3.0.0 (the vault exists from 4.0.0).
+- **A server can no longer plant a link and write through it.** rsync creates a symbolic link it is sent, then writes
+  the files that follow through it. A compromised server could therefore reach any file of yours from an `ssh_sync` pull,
+  whatever destination you approved and whatever the `TRANSFER_ROOT`. Seen with the `rsync` macOS ships (openrsync);
+  GNU rsync 3.2.8 refused the same list, and other GNU versions were not tested. Affects every release from 3.0.0.
+
+### Changed
+
+- **An `ssh_sync` pull no longer copies symbolic links.** The other files arrive, and the reply says that links were
+  left. A push is unchanged.
+- **An `ssh_sync` pull is refused into a folder that holds files of SSH Manager**, your home directory for one, or a
+  link that leads to them or above them. Name a subfolder.
 
 ## [4.4.8] - 2026-12-07
 
