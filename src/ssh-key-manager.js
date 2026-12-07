@@ -115,6 +115,12 @@ export async function getHostKeyFingerprint(host, port = 22) {
       stderr += data.toString();
     });
 
+    // Without a listener, a failed spawn (ssh-keyscan not installed) is an
+    // uncaught 'error' event that takes the whole server down.
+    cmd.on('error', (error) => {
+      reject(new Error(`Failed to run ssh-keyscan: ${error.message}`));
+    });
+
     cmd.on('close', (code) => {
       if (code !== 0) {
         reject(new Error(`Failed to get host key: ${stderr}`));
