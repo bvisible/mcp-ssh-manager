@@ -5,6 +5,27 @@ All notable changes to MCP SSH Manager will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+
+- **A command sent into a session now runs as it was checked** ([GHSA-m8j2-5c59-g666](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-m8j2-5c59-g666),
+  reported by @hgrgr). `ssh_session_send` typed into an interactive shell behind a terminal, and both could change a line after
+  `readonly`, `restricted` or the approval card had read it: the shell's history expansion (`!…`) rebuilt a command from pieces
+  of the same line or an earlier one, and the terminal acted on control characters, so that Ctrl-U erased the allowed start of a
+  line. On a server with `readonly`, `restricted` or approval, a session now opens a shell without a terminal and hands it each
+  command as one quoted string. History expansion and the history list are switched off, a control character other than tab and
+  newline is refused, and nothing a command starts can read the commands sent after it. Affects every release from 3.5.0 to 4.4.9.
+- **`readonly` and `restricted` refuse a lone carriage return** in every command: PowerShell, on Windows targets, reads it as the
+  start of another command.
+
+### Changed
+
+- **Sessions on a `readonly`, `restricted` or approval server have no terminal.** Full-screen programs, password prompts,
+  `docker exec -it` and a shell opened on its own do not work there, a command that reads its input gets none, and `.bashrc`
+  and `.zshrc` are not read (the login profile is). `ssh_session_start` says when it opened such a session. Other servers,
+  those with only an audit log included, are unchanged.
+
 ## [4.4.9] - 2026-12-07
 
 **A security fix: a transfer can no longer rewrite SSH Manager's own settings, and a server can no longer write

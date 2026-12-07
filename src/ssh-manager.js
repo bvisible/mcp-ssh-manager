@@ -499,7 +499,7 @@ class SSHManager {
    * is load-bearing for the session marker protocol, and losing it would not
    * fail any test — it would just make interactive sessions misbehave.
    *
-   * @param {object} [options] pty/window options (term, cols, rows, modes)
+   * @param {object|false} [options] pty/window options (term, cols, rows, modes), or false for no terminal
    * @returns {Promise<import('ssh2').ClientChannel>}
    */
   async requestShell(options = {}) {

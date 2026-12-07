@@ -5,12 +5,51 @@
 
 import { randomUUID } from 'node:crypto';
 import { logger } from './logger.js';
+import { commandsAreChecked } from './policy.js';
+import { shellQuote } from './shell-quote.js';
 
 // Map to store active sessions
 const sessions = new Map();
 
 function generateId() {
   return randomUUID().replace(/-/g, '');
+}
+
+// A server whose commands are checked gets a shell without a terminal
+// (GHSA-m8j2-5c59-g666): no line editor, no editing keys, no prompt hooks.
+// In bash and zsh, history expansion can still be turned on in such a shell, so
+// its characters are moved onto control characters, which a checked command may
+// not hold. Written as $'…' so that no subshell is needed to spell them. They
+// can also keep a line and run it again with a change (`fc`): the history is
+// given no room (zsh keeps one line, and offers `fc -p` to make another list).
+// Both are set before bash reads its profile, and made read-only.
+const HISTORY_CHARS = '$\'\\002\\006#\'';
+const HAS_HISTORY = '"${BASH_VERSION:-}${ZSH_VERSION:-}"';
+
+/**
+ * What a shell without a terminal is told first.
+ * @param {string} readyId - Id of the readiness marker, whose status says whether the history characters were moved
+ * @returns {string} The lines to write
+ */
+function startWithoutTerminal(readyId) {
+  return [
+    'exec 2>&1',
+    // Whether a login bash without a terminal reads the profiles by itself depends
+    // on its build (Debian's does, macOS's does not), and a profile can lock the
+    // settings below. A new bash on the same input has read nothing: the settings
+    // come first and the profiles after, the same way everywhere.
+    '[ -n "${BASH_VERSION:-}" ] && command -v bash >/dev/null && exec bash --noprofile --norc -l',
+    // Tried in a subshell first: assigning a read-only variable ends some shells.
+    `[ -n ${HAS_HISTORY} ] && (histchars=${HISTORY_CHARS}) 2>/dev/null && { histchars=${HISTORY_CHARS}; readonly histchars; }`,
+    `[ -n ${HAS_HISTORY} ] && (HISTSIZE=0) 2>/dev/null && { HISTSIZE=0; readonly HISTSIZE; }`,
+    // The profiles a terminal session would have read.
+    'if [ -n "${BASH_VERSION:-}" ]; then [ -r /etc/profile ] && . /etc/profile; ' +
+      'for __mcp_file in ~/.bash_profile ~/.bash_login ~/.profile; do [ -r "$__mcp_file" ] && { . "$__mcp_file"; break; }; done; ' +
+      'unset __mcp_file; fi </dev/null >/dev/null 2>&1',
+    `[ -n "\${ZSH_VERSION:-}" ] && printf '\\n%s%s\\n' zsh_ ${readyId}`,
+    `{ [ -z ${HAS_HISTORY} ] || [ "\${histchars:-}" = ${HISTORY_CHARS} ]; } && ` +
+      `{ [ -z "\${BASH_VERSION:-}" ] || [ "\${HISTSIZE:-}" = 0 ]; }; printf '\\n%s%s:%s\\n' ready_ ${readyId} "$?"`
+  ].join('\n') + '\n';
 }
 
 // Terminal escape sequences a pty shell may print around its output: colours,
@@ -98,6 +137,10 @@ class SSHSession {
     };
     this.createdAt = new Date();
     this.lastActivity = new Date();
+    // False on a server whose commands are checked before they run.
+    this.terminal = !commandsAreChecked(ssh?.config);
+    // How a shell without a terminal is handed a command (see initialize).
+    this.evaluate = 'eval';
     this.shell = null;
     this.outputBuffer = '';
     this.errorBuffer = '';
@@ -116,8 +159,8 @@ class SSHSession {
         server: this.serverName
       });
 
-      // Start an interactive shell
-      this.shell = await this.ssh.requestShell({
+      // An interactive shell, or one without a terminal where commands are checked
+      this.shell = await this.ssh.requestShell(this.terminal && {
         term: 'xterm-256color',
         cols: 80,
         rows: 24,
@@ -165,25 +208,37 @@ class SSHSession {
       // came; line editing seems to take what it had read ahead with it. On
       // one line, the marker is read before editing goes off.
       const readyId = generateId();
-      this.shell.write([
-        'stty -echo 2>/dev/null',
-        'PS1=\'\'; PS2=\'\'; PROMPT_COMMAND=\'\'',
-        '[ -n "$ZSH_VERSION" ] && unsetopt zle',
-        'set +o emacs +o vi 2>/dev/null',
-        `printf '\\n%s%s\\n' ready_ ${readyId}`
-      ].join('; ') + '\n');
-      await this.waitUntil(
+      this.shell.write(this.terminal
+        ? [
+          'stty -echo 2>/dev/null',
+          'PS1=\'\'; PS2=\'\'; PROMPT_COMMAND=\'\'',
+          '[ -n "$ZSH_VERSION" ] && unsetopt zle',
+          'set +o emacs +o vi 2>/dev/null',
+          `printf '\\n%s%s\\n' ready_ ${readyId}`
+        ].join('; ') + '\n'
+        : startWithoutTerminal(readyId));
+      const ready = await this.waitUntil(
         () => findMarkerLine(plainText(this.outputBuffer), `ready_${readyId}`),
         READY_TIMEOUT,
         `ready_${readyId}`
       );
 
-      // What is left after the marker is the shell's prompt, when it still
-      // prints one. A fixed prompt is removed from the lines of every command's
-      // output; one that changes (the directory in it) cannot be, so a shell
-      // that ignores PS1 keeps its prompt in the output.
-      await new Promise(resolve => setTimeout(resolve, 150));
-      this.prompt = this.learnPrompt(readyId);
+      if (this.terminal) {
+        // What is left after the marker is the shell's prompt, when it still
+        // prints one. A fixed prompt is removed from the lines of every command's
+        // output; one that changes (the directory in it) cannot be, so a shell
+        // that ignores PS1 keeps its prompt in the output.
+        await new Promise(resolve => setTimeout(resolve, 150));
+        this.prompt = this.learnPrompt(readyId);
+      } else if (ready.status !== 0) {
+        this.shell.end();
+        throw new Error(`The shell on ${this.serverName} cannot keep commands as typed, so no session is opened where they are checked. Use ssh_execute.`);
+      } else if (!findMarkerLine(plainText(this.outputBuffer), `zsh_${readyId}`)) {
+        // In POSIX shells a syntax error inside `eval` ends the shell, unless it
+        // goes through `command`. zsh reports it and carries on, and reads
+        // `command eval` as a program to look for.
+        this.evaluate = 'command eval';
+      }
 
       // Allow context queries through standard execute flow
       this.state = SESSION_STATES.READY;
@@ -303,9 +358,17 @@ class SSHSession {
 
     const id = generateId();
 
+    // Without a terminal the command is handed to the shell as one quoted word:
+    // a syntax error is reported instead of ending the shell, and nothing it
+    // starts can read the lines that follow. The text is not changed here: it
+    // is the one that was checked.
+    const line = this.terminal
+      ? command
+      : `${this.evaluate} ${shellQuote(command)} </dev/null`;
+
     // Both markers are spelled as separate printf arguments (see findMarkerLine).
     this.shell.write(
-      `set +e\nprintf '\\n%s%s\\n' start_ ${id}\n${command}\n__mcp_status=$?\nprintf '\\n%s%s:%s\\n' cmd_ ${id} "$__mcp_status"\n`
+      `set +e\nprintf '\\n%s%s\\n' start_ ${id}\n${line}\n__mcp_status=$?\nprintf '\\n%s%s:%s\\n' cmd_ ${id} "$__mcp_status"\n`
     );
 
     // Forward what the command prints while it runs. Only whole lines, and
@@ -481,6 +544,9 @@ class SSHSession {
     logger.info(`Closing session ${this.id}`);
 
     if (this.shell) {
+      // A terminal hangs up on what is still running when it closes. Without
+      // one, a command left behind would carry on, so the signal is sent.
+      if (!this.terminal && this.state !== SESSION_STATES.READY) this.shell.signal?.('HUP');
       this.shell.write('exit\n');
       this.shell.end();
       this.shell = null;

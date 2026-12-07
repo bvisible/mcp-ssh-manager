@@ -202,6 +202,45 @@ function evaluateTunnelCreate(serverConfig, mode, args) {
 }
 
 /**
+ * Whether commands on this server are checked or asked about before they run.
+ * What is read then has to be what runs.
+ * @param {any} serverConfig
+ * @returns {boolean}
+ */
+export function commandsAreChecked(serverConfig) {
+  const mode = serverConfig?.mode;
+  if (mode && mode !== MODE_UNRESTRICTED) return true;
+  return String(serverConfig?.approval ?? 'never').toLowerCase() !== 'never';
+}
+
+// A command has no use for a control character, and in a session one changes the
+// line after it was checked: the shell's history characters are moved onto two
+// of them (see session-manager.js). Tab and newline stay. The session turns CRLF
+// into newlines before the check, so no carriage return is left here.
+// eslint-disable-next-line no-control-regex
+const SESSION_CONTROL = /[\x00-\x08\x0b-\x1f\x7f]/;
+// For the other tools a lone carriage return matters: PowerShell ends a command there.
+const LONE_CR = /\r(?!\n)/;
+
+/**
+ * Refuse a command holding characters that change what runs after it was read.
+ * @returns {{ allowed: false, reason: string } | null}
+ */
+function rewritingCharacter(serverConfig, toolName, command) {
+  if (typeof command !== 'string' || !COMMAND_BEARING_TOOLS.has(toolName)) return null;
+  const mode = serverConfig?.mode;
+  let why = null;
+  if (toolName === 'ssh_session_send') {
+    if (commandsAreChecked(serverConfig) && SESSION_CONTROL.test(command)) {
+      why = 'it holds a control character or a lone carriage return, which a session may read as something other than what was checked';
+    }
+  } else if (mode && mode !== MODE_UNRESTRICTED && LONE_CR.test(command)) {
+    why = 'it holds a lone carriage return, which some shells read as the start of another command';
+  }
+  return why ? { allowed: false, reason: `Command refused on server "${serverConfig.name}": ${why}.` } : null;
+}
+
+/**
  * Evaluate whether a tool invocation is allowed under the server's policy.
  *
  * Performance: in the common case (mode === 'unrestricted' or undefined), this
@@ -214,6 +253,10 @@ function evaluateTunnelCreate(serverConfig, mode, args) {
  * @returns {{ allowed: boolean, reason?: string }}
  */
 export function evaluatePolicy(serverConfig, toolName, command, args) {
+  // Applies to approval too, which leaves the mode unrestricted.
+  const rewritten = rewritingCharacter(serverConfig, toolName, command);
+  if (rewritten) return rewritten;
+
   // Backward-compat fast path: no server config, missing mode, or unrestricted mode
   // → identical behavior to pre-v3.5.0. Not a single regex is compiled or matched.
   const mode = serverConfig && serverConfig.mode;

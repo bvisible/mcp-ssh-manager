@@ -1824,7 +1824,7 @@ registerToolConditional(
 registerToolConditional(
   'ssh_session_start',
   {
-    description: 'Opens a new persistent interactive shell on the named configured server and returns a generated session ID. Stateful and side-effecting: it establishes (or reuses pooled) SSH connection and keeps an open shell that preserves working directory, environment, and command history across later ssh_session_send calls, unlike one-shot ssh_execute. The optional name is only a human label. The session stays open and consumes a remote shell until ssh_session_close is called.',
+    description: 'Opens a new persistent shell on the named configured server and returns a generated session ID. The shell is interactive, except on a server whose commands are checked (readonly, restricted or approval), where it has no terminal. Stateful and side-effecting: it establishes (or reuses pooled) SSH connection and keeps an open shell that preserves working directory, environment, and command history across later ssh_session_send calls, unlike one-shot ssh_execute. The optional name is only a human label. The session stays open and consumes a remote shell until ssh_session_close is called.',
     inputSchema: {
       server: z.string().describe('Server name from configuration'),
       name: z.string().optional().describe('Optional session name for identification')
@@ -1847,11 +1847,16 @@ registerToolConditional(
         name: sessionName
       });
 
+      // Said up front, so the caller does not wait on a program that needs one.
+      const terminal = session.terminal
+        ? ''
+        : '\nTerminal: none, because commands are checked on this server. Interactive programs and password prompts do not work here, and a command that reads its input gets none.';
+
       return {
         content: [
           {
             type: 'text',
-            text: `🚀 SSH Session Started\n\nSession ID: ${session.id}\nServer: ${serverName}\nName: ${sessionName}\nState: ${session.state}\nWorking Directory: ${session.context.cwd}\n\nUse ssh_session_send to execute commands in this session.\nUse ssh_session_close to terminate the session.`
+            text: `🚀 SSH Session Started\n\nSession ID: ${session.id}\nServer: ${serverName}\nName: ${sessionName}\nState: ${session.state}\nWorking Directory: ${session.context.cwd}${terminal}\n\nUse ssh_session_send to execute commands in this session.\nUse ssh_session_close to terminate the session.`
           }
         ]
       };
@@ -1884,10 +1889,11 @@ registerToolConditional(
       timeout: z.number().optional().describe('Command timeout in milliseconds (default: 30000)')
     }
   },
-  async ({ session: sessionId, command, timeout = 30000 }) => {
+  async ({ session: sessionId, command: sent, timeout = 30000 }) => {
     // Set once the policy allowed the command, so a failure after that point is
     // audited as well.
     let auditServer = null;
+    let command = sent;
     try {
       const session = getSession(sessionId);
       const currentConfig = await getServerConfig(session.serverName);
@@ -1895,6 +1901,11 @@ registerToolConditional(
         closeSession(sessionId);
         throw new Error('Server configuration changed; start a new session');
       }
+
+      // A terminal turned CRLF into line ends; without one the CR would stay in
+      // the word. Converted here, before the check: from this point on, one
+      // string is checked, shown, run and recorded.
+      if (!session.terminal) command = sent.replace(/\r\n/g, '\n');
 
       // Resolve the session's underlying server to its policy.
       const denied = await applyServerPolicy(session.serverName, 'ssh_session_send', { session: sessionId, command }, command);

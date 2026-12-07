@@ -17,6 +17,7 @@ export function answerSessionProtocol(input, write, output = '/fixture') {
   const ready = input.match(/\bready_ ([a-f0-9]+)/);
   const start = input.match(/\bstart_ ([a-f0-9]+)/);
   const end = input.match(/\bcmd_ ([a-f0-9]+)/);
-  if (ready) write(`\nready_${ready[1]}\n`);
+  // The status says the shell is set up: a session without a terminal reads it.
+  if (ready) write(`\nready_${ready[1]}:0\n`);
   if (start && end) write(`\nstart_${start[1]}\n${output}\n\ncmd_${end[1]}:0\n`);
 }

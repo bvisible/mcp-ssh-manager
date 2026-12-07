@@ -455,6 +455,61 @@ test('tunnels: the other tunnel tools and other tools ignore the extra argument'
   assertEqual(evaluatePolicy({ name: 's', mode: 'readonly' }, 'ssh_execute', 'ls', { type: 'remote' }).allowed, true, 'ssh_execute');
 });
 
+// ── characters that change a line after it was checked (GHSA-m8j2) ───────────
+
+const checkedServers = {
+  readonly: { name: 's', mode: 'readonly' },
+  restricted: { name: 's', mode: 'restricted', allowPatterns: ['^docker (ps|logs)'] },
+  approval: { name: 's', approval: 'destructive' }
+};
+
+test('sessions: control characters the terminal acts on are refused wherever commands are checked', () => {
+  _clearCompiledCache();
+  const rewritten = {
+    'Ctrl-U (erase the line)': 'docker logs x\u0015touch /tmp/p',
+    'DEL (erase a character)': 'docker ps rX\u007fm',
+    'a lone carriage return': 'docker ps\rtouch /tmp/p',
+    'Ctrl-W': 'docker ps x\u0017',
+    'Ctrl-C': 'docker ps\u0003',
+    'Escape': 'docker ps\u001b',
+    'the pinned history character': 'docker ps \u0002#'
+  };
+  for (const [kind, server] of Object.entries(checkedServers)) {
+    for (const [what, command] of Object.entries(rewritten)) {
+      const decision = evaluatePolicy(server, 'ssh_session_send', command);
+      assertEqual(decision.allowed, false, `${kind}: ${what}`);
+    }
+  }
+});
+
+test('sessions: tabs and newlines stay allowed, a carriage return does not', () => {
+  for (const server of [checkedServers.readonly, checkedServers.approval]) {
+    for (const command of ['echo\ta', 'echo a\necho b']) {
+      assertEqual(evaluatePolicy(server, 'ssh_session_send', command).allowed, true, JSON.stringify(command));
+    }
+    // The session converts CRLF before it asks: any CR still there is refused.
+    assertEqual(evaluatePolicy(server, 'ssh_session_send', 'echo a\r\necho b').allowed, false, 'CRLF');
+  }
+});
+
+test('sessions: a server without checks takes any character, as before', () => {
+  for (const server of [{ name: 's' }, { name: 's', mode: 'unrestricted' }, { name: 's', approval: 'never' }, { name: 's', auditLog: '/tmp/audit.log' }]) {
+    assertEqual(evaluatePolicy(server, 'ssh_session_send', 'a\u0015b\rc\u0003').allowed, true, JSON.stringify(server));
+  }
+});
+
+test('a lone carriage return is refused in readonly and restricted for every command tool', () => {
+  _clearCompiledCache();
+  for (const toolName of COMMAND_BEARING_TOOLS) {
+    if (toolName === 'ssh_execute_sudo') continue;
+    for (const server of [checkedServers.readonly, checkedServers.restricted]) {
+      assertEqual(evaluatePolicy(server, toolName, 'docker ps\rRemove-Item x').allowed, false, `${server.mode} ${toolName}`);
+    }
+  }
+  assertEqual(evaluatePolicy({ name: 's' }, 'ssh_execute', 'a\rb').allowed, true, 'unrestricted ssh_execute unchanged');
+  assertEqual(evaluatePolicy(checkedServers.readonly, 'ssh_execute', 'printf "a\u001b[0m"').allowed, true, 'no terminal: other characters stay');
+});
+
 // ── summary ───────────────────────────────────────────────────────────────────
 
 console.log('\n' + YELLOW + 'Results:' + NC);

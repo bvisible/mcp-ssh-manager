@@ -48,7 +48,7 @@ const server = new ssh2.Server({ hostKeys: [privateKey] }, connection => {
   connection.on('authentication', ctx => ctx.accept());
   connection.on('ready', () => connection.on('session', accept => {
     const session = accept();
-    session.on('pty', acceptPty => acceptPty());
+    session.on('pty', acceptPty => { seen.push('pty'); acceptPty(); });
     session.on('shell', acceptShell => {
       const stream = acceptShell();
       stream.on('data', data => {
@@ -132,9 +132,20 @@ try {
   const sessionId = /"?(?:session_id|sessionId|id)"?\s*[:=]\s*"?([\w-]+)/i.exec(text(result))?.[1]
     ?? /([a-f0-9-]{8,})/i.exec(text(result))?.[1];
   assert.ok(sessionId, `no session id in ${text(result)}`);
+  assert.match(text(result), /Terminal: none/, 'the caller is told that interactive programs will not work');
+  assert.ok(!seen.includes('pty'), 'a session on a checked server asked for a terminal');
   result = await call('ssh_session_send', { session: sessionId, command: 'rm -f /tmp/marker-session' });
   assert.match(text(result), /Policy denied/);
   assert.ok(!reached('marker-session'), 'a session opened under a partial name bypassed readonly');
+  // Line ends are converted before the check, never after it: a backslash before
+  // CRLF is a line continuation once the CR is gone (GHSA-m8j2-5c59-g666).
+  result = await call('ssh_session_send', { session: sessionId, command: 'r\\\r\nm -f /tmp/marker-split' });
+  assert.match(text(result), /Policy denied/, 'the check must read the line the shell will read');
+  assert.ok(!reached('marker-split'), 'a command split over CRLF reached the server');
+  result = await call('ssh_session_send', { session: sessionId, command: 'echo marker-one\r\necho marker-two' });
+  assert.notEqual(result.isError, true, text(result));
+  assert.ok(reached('echo marker-one\necho marker-two'), 'CRLF line ends must still work, as LF');
+  assert.ok(!seen.some(sent => sent.includes('marker-one') && sent.includes('\r')));
   result = await call('ssh_session_list', {});
   assert.match(text(result), /prod/, 'the session must record the server\'s own name');
   await call('ssh_session_close', { session: sessionId });
