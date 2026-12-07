@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.4.8] - 2026-12-07
+
 **A security fix: the command you approve is the command that runs, and `readonly` or `restricted` no longer lets
 a tunnel open a port other machines can reach.** Both are in [GHSA-hv62-w4vq-89rp](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-hv62-w4vq-89rp),
 reported by @ucsurf.
