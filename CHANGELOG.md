@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**A security fix: the command you approve is the command that runs, and `readonly` or `restricted` no longer lets
+a tunnel open a port other machines can reach.** Both are in [GHSA-hv62-w4vq-89rp](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-hv62-w4vq-89rp),
+reported by @ucsurf.
+
+### Security
+
+- **An alias rewritten while an approval is open can no longer change what runs.** `ssh_execute` expanded the alias twice: once
+  for the policy and the approval, and again, from the alias file as it was by then, to run it. `ssh_command_alias` needs no
+  approval, so an agent could start `ssh_execute status`, have you approve `printf benign`, and rewrite `status` in a second call
+  before you answered: the server ran the new command, and under `restricted` mode it never met your allow patterns. The alias is
+  now expanded once, and policy, approval and execution all see that one command. Affects every release from 4.0.0; the window
+  is the time between the check and the run, which stays open as long as an approval waits for you.
+- **`readonly` and `restricted` keep `ssh_tunnel_create` on this machine.** A tunnel was never gated: on a `readonly` server an agent
+  could open a SOCKS proxy or a forward that listens on `0.0.0.0`, or a remote forward that opens a port on the server, with no
+  question asked. These two modes now refuse a tunnel whose `localHost` is not loopback (`127.0.0.1`, any `127.x.x.x`, `::1`,
+  `localhost`) and every remote forward. A local forward or a SOCKS proxy on loopback, which is how a database or an internal page
+  is reached, works as before. Affects every release with `readonly` mode, from 3.5.0 (remote forwards exist from 4.2.0).
+
+### Changed
+
+- **Approval `destructive` now asks before a tunnel is opened.** `ssh_tunnel_create` joins the actions that interrupt you under
+  `destructive`; listing and closing tunnels never do. Servers with approval `never` (the default) are unchanged.
+- **The audit log records the command after alias expansion.** A line for `ssh_execute status` now holds what `status` stands for,
+  as the approval request already did.
+
 ## [4.4.7] - 2026-12-03
 
 **A security fix: `ssh_deploy` now stays inside the transfer root.** Only servers with a `TRANSFER_ROOT` were

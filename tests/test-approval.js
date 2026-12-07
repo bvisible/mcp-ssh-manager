@@ -117,6 +117,20 @@ function testDestructiveClassification() {
   ok(`everyday commands do not interrupt (${shouldNotPrompt.length} checked)`);
 }
 
+function testTunnelsPrompt() {
+  // A tunnel opens a network path: listed with the destructive classes so that
+  // approval "destructive" asks, without joining the tools readonly blocks.
+  assert.strictEqual(isDestructive('ssh_tunnel_create'), true);
+  assert.strictEqual(needsApproval({ name: 'prod', approval: 'destructive' }, 'ssh_tunnel_create'), true);
+  assert.strictEqual(needsApproval({ name: 'prod', approval: 'always' }, 'ssh_tunnel_create'), true);
+  assert.strictEqual(needsApproval({ name: 'prod', approval: 'never' }, 'ssh_tunnel_create'), false);
+  assert.strictEqual(needsApproval({ name: 'prod' }, 'ssh_tunnel_create'), false, 'servers that never asked are unchanged');
+  for (const closing of ['ssh_tunnel_list', 'ssh_tunnel_close']) {
+    assert.strictEqual(isDestructive(closing), false, `${closing} must not interrupt`);
+  }
+  ok('creating a tunnel asks under "destructive"; listing and closing never do; "never" is unchanged');
+}
+
 async function testOperatorDecisions() {
   const allowPath = await startControlPlane(req => ({ id: req.id, decision: 'allow' }));
   const allowed = await requestDecision(buildRequest({ name: 'prod' }, 'ssh_execute', {}, 'uptime'),
@@ -310,6 +324,7 @@ async function main() {
     testDefaultIsOff();
     testModes();
     testDestructiveClassification();
+    testTunnelsPrompt();
     await testOperatorDecisions();
     await testFailureModesAllDeny();
     await testNoSecretInTheRequest();

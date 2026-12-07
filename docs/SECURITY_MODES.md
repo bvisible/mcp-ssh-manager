@@ -264,6 +264,13 @@ SSH_SERVER_CLIENT_PROD_AUDIT_LOG=~/.ssh-manager/audit/client-prod.jsonl
 `ssh_key_manage` (only `accept` / `remove`), `ssh_alert_setup` (only `set`),
 `ssh_process_manager` (only `kill`).
 
+**Gated by what they open:** `ssh_tunnel_create`. In `readonly` and `restricted`
+mode only a tunnel that stays on this machine is created: a local forward or a SOCKS
+proxy whose `localHost` is `127.0.0.1` (or another `127.x.x.x`), `::1` or `localhost`.
+A listener on any other address (`0.0.0.0`, a LAN address, a name) and every remote
+forward, which opens a port on the server, are refused. Up to 4.4.7 these modes did
+not look at tunnels at all. Approval `destructive` asks before a tunnel opens.
+
 **Not gated** (pure reads or local-only state — no remote effect to block; the
 local side of `ssh_download` is held to the transfer root, see above):
 `ssh_list_servers`, `ssh_download`, `ssh_tail`, `ssh_monitor`, `ssh_history`,
@@ -271,7 +278,7 @@ local side of `ssh_download` is held to the transfer root, see above):
 (one SELECT run in a read-only transaction; for MongoDB a filter document,
 never code), `ssh_backup_list`, `ssh_session_start`,
 `ssh_session_list`, `ssh_session_close`, `ssh_connection_status`,
-`ssh_tunnel_*`, `ssh_group_manage`, `ssh_command_alias`, `ssh_alias`,
+`ssh_tunnel_list`, `ssh_tunnel_close`, `ssh_group_manage`, `ssh_command_alias`, `ssh_alias`,
 `ssh_hooks`, `ssh_profile`.
 
 ## Limitations

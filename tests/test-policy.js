@@ -390,6 +390,71 @@ test('readonly: destructive commands inside $(…) and backticks are caught', ()
   assertEqual(evaluatePolicy({ name: 's', mode: 'readonly' }, 'ssh_execute', 'ls -la $(pwd)').allowed, true, 'read-only substitution passes');
 });
 
+// ── tunnels (a tunnel opens a network path; readonly and restricted keep it on this machine) ──
+
+const tunnelPolicy = (mode, args) =>
+  evaluatePolicy({ name: 's', mode, allowPatterns: ['^echo '] }, 'ssh_tunnel_create', undefined, args);
+
+test('tunnels: a loopback local forward or SOCKS proxy stays allowed in readonly and restricted', () => {
+  _clearCompiledCache();
+  assertTrue(!READONLY_BLOCKED_TOOLS.has('ssh_tunnel_create'),
+    'the tool itself is not blocked: opt-in users reach a database through a loopback tunnel');
+  for (const mode of ['readonly', 'restricted']) {
+    for (const localHost of [undefined, '', '127.0.0.1', '127.0.0.2', 'localhost', 'LOCALHOST', '::1']) {
+      for (const type of ['local', 'dynamic']) {
+        assertEqual(tunnelPolicy(mode, { type, localHost, localPort: 5432, remoteHost: '10.0.0.5', remotePort: 5432 }).allowed, true,
+          `${mode} ${type} on ${JSON.stringify(localHost)}`);
+      }
+    }
+  }
+});
+
+test('tunnels: readonly and restricted refuse a listener that other machines can reach', () => {
+  _clearCompiledCache();
+  for (const mode of ['readonly', 'restricted']) {
+    for (const localHost of ['0.0.0.0', '::', '192.168.1.20', '10.0.0.7', 'example.com', ' 127.0.0.1', '127.0.0.1 ', '127.0.0.256', '::ffff:127.0.0.1', '[::1]']) {
+      for (const type of ['local', 'dynamic']) {
+        const result = tunnelPolicy(mode, { type, localHost, localPort: 8080, remoteHost: '127.0.0.1', remotePort: 80 });
+        assertEqual(result.allowed, false, `${mode} ${type} on ${JSON.stringify(localHost)}`);
+        assertTrue(result.reason.includes('ssh_tunnel_create') && result.reason.includes(mode), `reason names the tool and the mode: ${result.reason}`);
+      }
+    }
+  }
+});
+
+test('tunnels: readonly and restricted refuse a remote forward, which opens a port on the server', () => {
+  _clearCompiledCache();
+  for (const mode of ['readonly', 'restricted']) {
+    assertEqual(tunnelPolicy(mode, { type: 'remote', localPort: 22, remoteHost: '127.0.0.1', remotePort: 2222 }).allowed, false, `${mode} remote`);
+    assertEqual(tunnelPolicy(mode, { type: 'remote', localHost: '127.0.0.1', localPort: 22, remoteHost: '0.0.0.0', remotePort: 2222 }).allowed, false, `${mode} remote, public bind`);
+  }
+});
+
+test('tunnels: a call that cannot be read is refused in readonly and restricted', () => {
+  _clearCompiledCache();
+  for (const mode of ['readonly', 'restricted']) {
+    assertEqual(evaluatePolicy({ name: 's', mode }, 'ssh_tunnel_create').allowed, false, `${mode} without arguments`);
+    assertEqual(tunnelPolicy(mode, { type: 'bridge', localPort: 1 }).allowed, false, `${mode} unknown type`);
+    assertEqual(tunnelPolicy(mode, { localPort: 1 }).allowed, false, `${mode} no type`);
+  }
+});
+
+test('tunnels: unrestricted and missing modes are unchanged', () => {
+  for (const mode of [undefined, 'unrestricted']) {
+    for (const args of [{ type: 'dynamic', localHost: '0.0.0.0', localPort: 1080 }, { type: 'remote', localPort: 22, remoteHost: '0.0.0.0', remotePort: 2222 }]) {
+      assertEqual(evaluatePolicy({ name: 's', mode }, 'ssh_tunnel_create', undefined, args).allowed, true, `${mode} ${args.type}`);
+    }
+  }
+});
+
+test('tunnels: the other tunnel tools and other tools ignore the extra argument', () => {
+  _clearCompiledCache();
+  for (const toolName of ['ssh_tunnel_list', 'ssh_tunnel_close']) {
+    assertEqual(evaluatePolicy({ name: 's', mode: 'readonly' }, toolName, undefined, { type: 'remote' }).allowed, true, toolName);
+  }
+  assertEqual(evaluatePolicy({ name: 's', mode: 'readonly' }, 'ssh_execute', 'ls', { type: 'remote' }).allowed, true, 'ssh_execute');
+});
+
 // ── summary ───────────────────────────────────────────────────────────────────
 
 console.log('\n' + YELLOW + 'Results:' + NC);

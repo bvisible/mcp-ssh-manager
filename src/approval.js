@@ -124,6 +124,7 @@ export function approvalMode(serverConfig) {
  *
  * Reuses the classification the security modes already rely on, so a tool
  * blocked by `readonly` is the same tool that prompts under `destructive`.
+ * Creating a tunnel prompts too.
  *
  * @param {string} toolName - MCP tool name
  * @param {string} [command] - Command string, for command-bearing tools
@@ -131,6 +132,10 @@ export function approvalMode(serverConfig) {
  */
 export function isDestructive(toolName, command) {
   if (READONLY_BLOCKED_TOOLS.has(toolName)) return true;
+  // A tunnel opens a network path to or from the server. readonly still allows
+  // one that stays on this machine, so it is not in that set, but a human is
+  // asked before one opens.
+  if (toolName === 'ssh_tunnel_create') return true;
   if (COMMAND_BEARING_TOOLS.has(toolName) && typeof command === 'string') {
     return DESTRUCTIVE_COMMAND_PATTERNS.some(re => re.test(command));
   }

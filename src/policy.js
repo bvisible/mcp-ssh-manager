@@ -153,6 +153,54 @@ function getCompiledPatterns(serverConfig) {
   return entry;
 }
 
+// The address ssh_tunnel_create listens on when no localHost is given.
+const TUNNEL_DEFAULT_HOST = '127.0.0.1';
+
+/**
+ * Is this a listening address that only this machine can reach?
+ * An empty value is the tool's own default, 127.0.0.1. Anything else that is not
+ * spelled as loopback (a wildcard, a LAN address, a name) is read as reachable
+ * from elsewhere: a name could resolve to anything.
+ * @param {unknown} host
+ * @returns {boolean}
+ */
+function isLoopbackHost(host) {
+  if (host === undefined || host === null || host === '') return true;
+  if (typeof host !== 'string') return false;
+  if (host.toLowerCase() === 'localhost' || host === '::1') return true;
+  const octets = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  return Boolean(octets) && octets.slice(1).every(octet => Number(octet) <= 255);
+}
+
+/**
+ * ssh_tunnel_create under readonly and restricted: a tunnel that stays on this
+ * machine (a local forward or a SOCKS proxy on loopback) is how a database or an
+ * internal page is reached, and stays allowed. One that listens for other
+ * machines, or a remote forward that opens a port on the server, is an exposure
+ * these modes exist to prevent.
+ * @param {any} serverConfig
+ * @param {string} mode
+ * @param {any} args - the tool arguments, as validated by the tool's schema
+ * @returns {{ allowed: boolean, reason?: string }}
+ */
+function evaluateTunnelCreate(serverConfig, mode, args) {
+  const refuse = why => ({
+    allowed: false,
+    reason: `Tool "ssh_tunnel_create" refused on server "${serverConfig.name}" (mode: ${mode}): ${why}.`,
+  });
+  if (!args || typeof args !== 'object') return refuse('the tunnel request could not be checked');
+  if (args.type === 'remote') {
+    return refuse('a remote forward opens a port on the server');
+  }
+  if (args.type !== 'local' && args.type !== 'dynamic') {
+    return refuse(`the tunnel type ${JSON.stringify(args.type)} could not be checked`);
+  }
+  if (!isLoopbackHost(args.localHost)) {
+    return refuse(`it would listen on ${JSON.stringify(args.localHost)}, and only ${TUNNEL_DEFAULT_HOST}, 127.x.x.x, ::1 or localhost keep it on this machine`);
+  }
+  return { allowed: true };
+}
+
 /**
  * Evaluate whether a tool invocation is allowed under the server's policy.
  *
@@ -162,9 +210,10 @@ function getCompiledPatterns(serverConfig) {
  * @param {Object} serverConfig - the server config object from config-loader.js
  * @param {string} toolName     - MCP tool name (e.g. "ssh_execute")
  * @param {string} [command]    - optional command string for COMMAND_BEARING_TOOLS
+ * @param {any} [args]          - the tool arguments, read only by ssh_tunnel_create
  * @returns {{ allowed: boolean, reason?: string }}
  */
-export function evaluatePolicy(serverConfig, toolName, command) {
+export function evaluatePolicy(serverConfig, toolName, command, args) {
   // Backward-compat fast path: no server config, missing mode, or unrestricted mode
   // → identical behavior to pre-v3.5.0. Not a single regex is compiled or matched.
   const mode = serverConfig && serverConfig.mode;
@@ -179,6 +228,7 @@ export function evaluatePolicy(serverConfig, toolName, command) {
         reason: `Tool "${toolName}" is disabled on server "${serverConfig.name}" (mode: readonly).`,
       };
     }
+    if (toolName === 'ssh_tunnel_create') return evaluateTunnelCreate(serverConfig, mode, args);
     if (COMMAND_BEARING_TOOLS.has(toolName) && typeof command === 'string') {
       // The whole line, then each command in it, including those inside $(…)
       // and backticks: `echo $(rm -rf x)` has no space before its `rm`.
@@ -219,6 +269,7 @@ export function evaluatePolicy(serverConfig, toolName, command) {
           reason: `Tool "${toolName}" is disabled on server "${serverConfig.name}" (mode: restricted blocks mutating tools by default).`,
         };
       }
+      if (toolName === 'ssh_tunnel_create') return evaluateTunnelCreate(serverConfig, mode, args);
       return { allowed: true };
     }
 

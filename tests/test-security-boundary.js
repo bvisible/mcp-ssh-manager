@@ -173,6 +173,82 @@ try {
   assert.equal(second.seen.length, 1);
   ok('an in-flight approval retains its host; the next invocation reloads config and replaces the pooled connection');
 
+  // GHSA-hv62-w4vq-89rp, first half: what the operator approves is what runs,
+  // even when the alias is rewritten while the approval is still open.
+  const base = { host: '127.0.0.1', port: second.port, user: 'fixture' };
+  for (const [label, extra] of [
+    ['approval always', { approval: 'always' }],
+    ['restricted with an allow pattern for the approved command only', { approval: 'always', mode: 'restricted', allowPatterns: ['^printf approved$'] }],
+  ]) {
+    setVault({ ...base, ...extra });
+    assert.match(text(await call('ssh_command_alias', { action: 'add', alias: 'check-status', command: 'printf approved' })), /created/);
+    let open;
+    let shown;
+    const asked = new Promise(resolve => { shown = resolve; });
+    handler = request => { shown(request); return new Promise(resolve => { open = () => resolve({ id: request.id, decision: 'allow' }); }); };
+    const ranBefore = second.seen.length;
+    const waiting = call('ssh_execute', { server: 'production', command: 'check-status' });
+    assert.match((await asked).command, /printf approved/);
+    assert.match(text(await call('ssh_command_alias', { action: 'add', alias: 'check-status', command: 'printf swapped' })), /created/);
+    open();
+    await waiting;
+    handler = request => ({ id: request.id, decision: 'allow' });
+    const ran = second.seen.slice(ranBefore).filter(command => command.includes('printf'));
+    assert.equal(ran.length, 1, `${label}: one command reached the server`);
+    assert.match(ran[0], /printf approved/, label);
+    assert.doesNotMatch(ran[0], /swapped/, label);
+    await call('ssh_command_alias', { action: 'remove', alias: 'check-status' });
+  }
+  ok('an alias rewritten while its approval is open cannot change the command that runs, with or without an allow list');
+
+  // GHSA-hv62-w4vq-89rp, second half: a tunnel opens a network path. Readonly and
+  // restricted servers keep it on this machine; approval "destructive" asks.
+  const freePort = async () => {
+    const probe = net.createServer();
+    await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
+    const { port } = probe.address();
+    await new Promise(resolve => probe.close(resolve));
+    return port;
+  };
+  const tunnel = async args => call('ssh_tunnel_create', { server: 'production', localPort: await freePort(), ...args });
+  const closeTunnels = async () => assert.match(text(await call('ssh_tunnel_close', { server: 'production' })), /Closed \d+ tunnel/);
+  const reach = { remoteHost: '127.0.0.1', remotePort: 80 };
+  for (const [mode, extra] of [['readonly', {}], ['restricted', { allowPatterns: ['^printf fixture$'] }], ['restricted', {}]]) {
+    setVault({ ...base, mode, ...extra });
+    const label = mode === 'readonly' ? mode : `${mode}${extra.allowPatterns ? ' with an allow list' : ' with no allow list'}`;
+    const before = requests.length;
+    for (const args of [
+      { type: 'dynamic', localHost: '0.0.0.0' },
+      { type: 'local', localHost: '0.0.0.0', ...reach },
+      { type: 'local', localHost: '192.168.0.10', ...reach },
+      { type: 'remote', ...reach },
+      { type: 'remote', localHost: '127.0.0.1', remoteHost: '0.0.0.0', remotePort: 2222 },
+    ]) {
+      result = await tunnel(args);
+      assert.equal(result.isError, true, `${label}: ${JSON.stringify(args)}`);
+      assert.match(text(result), /Policy denied/, label);
+    }
+    assert.match(text(await call('ssh_tunnel_list', {})), /No active tunnels/, `${label}: nothing was left open`);
+    for (const args of [{ type: 'dynamic' }, { type: 'local', localHost: '127.0.0.1', ...reach }]) {
+      assert.match(text(await tunnel(args)), /SSH tunnel created/, `${label}: loopback ${args.type} still works`);
+      await closeTunnels();
+    }
+    assert.equal(requests.length, before, `${label}: no approval was needed`);
+  }
+  setVault({ ...base, approval: 'destructive' });
+  const beforeAsk = requests.length;
+  assert.match(text(await tunnel({ type: 'dynamic' })), /SSH tunnel created/);
+  assert.equal(requests.length, beforeAsk + 1, 'approval "destructive" asks before opening a tunnel');
+  assert.equal(requests[requests.length - 1].server, 'production');
+  assert.match(text(await call('ssh_tunnel_list', {})), /production/);
+  await closeTunnels();
+  assert.equal(requests.length, beforeAsk + 1, 'listing and closing tunnels never ask');
+  setVault(base);
+  assert.match(text(await tunnel({ type: 'dynamic', localHost: '0.0.0.0' })), /SSH tunnel created/);
+  await closeTunnels();
+  ok('readonly and restricted refuse tunnels that reach beyond this machine and keep loopback ones; approval asks; unrestricted is unchanged');
+  setVault({ ...config, port: second.port });
+
   result = await call('ssh_session_start', { server: 'prod' });
   const sessionId = text(result).match(/Session ID: (\S+)/)?.[1];
   assert.ok(sessionId, text(result));

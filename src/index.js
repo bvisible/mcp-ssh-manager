@@ -283,7 +283,7 @@ async function getServerConfig(serverName) {
 async function applyServerPolicy(serverName, toolName, args, command) {
   const serverConfig = await getServerConfig(serverName);
   const readOnlyAction = isReadOnlyAction(toolName, args);
-  const policy = evaluatePolicy(serverConfig, readOnlyAction ? `${toolName}:read` : toolName, command);
+  const policy = evaluatePolicy(serverConfig, readOnlyAction ? `${toolName}:read` : toolName, command, args);
   if (!policy.allowed) {
     auditLog(serverConfig, toolName, args, policy);
     return {
@@ -716,6 +716,9 @@ function registerToolConditional(toolName, schema, handler) {
           canonicalArgs = { ...args, server: config.name };
           const command = toolName === 'ssh_execute'
             ? expandCommandAlias(args.command) : args.command;
+          // The handler runs what was checked, not what the alias file holds by
+          // then: an alias rewritten while an approval is open cannot swap the command.
+          if (toolName === 'ssh_execute') canonicalArgs.command = command;
           const denied = await applyServerPolicy(config.name, toolName, canonicalArgs, command);
           if (denied) return denied;
         } catch (error) {
@@ -759,10 +762,11 @@ registerToolConditional(
     // Cap timeout at maximum allowed
     const cappedTimeout = Math.min(timeout, TIMEOUTS.MAX_COMMAND_TIMEOUT);
 
-    // Expand aliases BEFORE policy evaluation so the user can't bypass a DENY
-    // regex by hiding a destructive command behind an alias.
-    const expandedCommand = expandCommandAlias(command);
-
+    // The shared guard expanded the aliases before the policy and the approval
+    // looked at the command, so that a DENY regex cannot be dodged behind an
+    // alias, and passed the result here. It is not expanded a second time:
+    // the alias file may have changed since the operator said yes.
+    const expandedCommand = command;
 
     try {
       const ssh = await getConnection(serverName);

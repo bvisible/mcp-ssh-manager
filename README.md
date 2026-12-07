@@ -231,7 +231,7 @@ against a process that already controls your local user account or vault files.
 If you had `SSH_SERVER_*_APPROVAL` set in a file, the engine says
 so on every start rather than quietly leaving you unprotected.
 
-The `destructive` list is deliberately short. A prompt that cries wolf gets clicked through without being read, which is worse than no prompt at all: `systemctl restart` does not interrupt you, `systemctl stop` does.
+The `destructive` list is deliberately short. A prompt that cries wolf gets clicked through without being read, which is worse than no prompt at all: `systemctl restart` does not interrupt you, `systemctl stop` does. Opening a tunnel interrupts you too, because it opens a network path.
 
 When a request requires approval, a timeout, unreachable socket or disconnected control plane denies it. If nothing is listening, start `ssh-manager control` or the desktop app before retrying. Servers with approval disabled keep working headlessly.
 
