@@ -99,6 +99,33 @@ parenthesis right after a word (`ls *(e:rm:)`, a zsh glob qualifier that runs a
 command) is refused. Quoted text is not touched: `grep -E "(error|kill)" /var/log/syslog`
 and `(cd /var/log && ls)` still run.
 
+Approval `destructive` reads a command the same way. Up to 4.4.9 it tested its list
+on the text as typed, so quotes, a backslash or a backslash at the end of a line
+spelled a listed command with no question asked, and `readonly` and `restricted`
+missed some spellings too
+([GHSA-m78v-cj8x-vppq](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-m78v-cj8x-vppq)).
+Since then:
+
+- all three also read a command with its redirections taken out
+  (`systemctl 2>/dev/null stop nginx`), a substitution in what a redirection writes
+  to (`echo ok > $(…)`), and `$IFS` both as a blank and as nothing;
+- a quoted argument is also read without its quotes, and a pattern counts on that
+  reading only where it starts at the name of the command, behind `sudo`, `env`,
+  `timeout`, `xargs`, `find -exec` and the like: `systemctl "stop" nginx` is
+  `systemctl stop nginx`, and `grep "kill" log` is still no `kill`. What a
+  redirection names is read without its quotes too (`> "/etc/passwd"`);
+- `restricted` refuses a backslash and a newline inside a word or an operator. After
+  a space, the usual way to cut a long command, nothing changes;
+- some constructs can make the reading lose its place: a here-document, `$'…'`,
+  `\'`, `${…}` with an operator, a substitution beside a `#` or a `case`, a word cut
+  over two lines. Such a line is also read word by word, with no quoting carried
+  from one word to the next, so a listed word inside one of its strings can be matched;
+- approval asks about a name spelled with `$_` (`echo m; r$_`), except on a
+  `windows` server, where `$_` is PowerShell's;
+- a line with more to read than is followed (some 4 MB of readings, or 32
+  substitutions inside one another) is asked about by approval and refused by the
+  two modes.
+
 ### Sessions: the line that was checked is the line that runs
 
 An interactive shell behind a terminal rewrites what it is given: the shell expands history references (`!!`, `^old^new`),
@@ -344,7 +371,8 @@ never code), `ssh_backup_list`, `ssh_session_start`,
   permissions of the SSH user. Use a dedicated low-privilege account for
   servers in `readonly` / `restricted` mode.
 - **Regex-based filtering can be bypassed** with creative command crafting
-  (encoded payloads, indirection via shell variables, etc.). Treat `readonly`
+  (encoded payloads, indirection via shell variables, quoting tricks nested in one
+  another, etc.). This holds for approval `destructive` too. Treat `readonly`
   as protection against accidents and prompt injection of the common form,
   not as an unbreakable shell escape. `restricted` is the stronger of the two:
   every command must be one you allowed, so keep its patterns narrow — an

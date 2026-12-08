@@ -16,11 +16,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   line. On a server with `readonly`, `restricted` or approval, a session now opens a shell without a terminal and hands it each
   command as one quoted string. History expansion and the history list are switched off, a control character other than tab and
   newline is refused, and nothing a command starts can read the commands sent after it. Affects every release from 3.5.0 to 4.4.9.
+- **A command is judged by what the shell makes of it** ([GHSA-m78v-cj8x-vppq](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-m78v-cj8x-vppq)).
+  Approval `destructive` looked for its commands in the text as typed, so a quote, a backslash or a line cut by a backslash
+  inside a name ran a listed command with nobody asked. `readonly` and `restricted` missed some spellings too: a redirection
+  in the middle of a command (`systemctl 2>/dev/null stop nginx`), a quoted argument (`systemctl "stop" nginx`), a `$(…)` cut
+  over two lines, and, in `readonly`, a command after a here-document or `$'…'` holding a quote. All three now read the same
+  forms. This remains a guard rail: variables, interpreters, globs and quoting tricks nested in one another are out of its
+  reach. Affects every release up to 4.4.9.
+- **`readonly` reads what a redirection writes to.** The target of `>` was skipped as one word, so
+  `echo ok > $(command)` ran the command unchecked, a quoted target holding a blank hid the rest of the line, and
+  `echo x > "/etc/passwd"` passed where the unquoted form was refused. `(r{m,} x)`, a brace expansion inside a group,
+  and `{systemctl,stop,nginx}` passed too.
+- **A long line no longer holds the server up.** Some built-in patterns took quadratic time on a line repeating their first
+  word, and one brace check did on a long run of dots. A line with more to read, or nested deeper, than is followed is now
+  asked about by approval and refused by `readonly` and `restricted`.
 - **`readonly` and `restricted` refuse a lone carriage return** in every command: PowerShell, on Windows targets, reads it as the
   start of another command.
 
 ### Changed
 
+- **Approval `destructive` may ask more often.** A line the reader could misread (a here-document, `$'…'`, `${…}` with an
+  operator, a substitution beside a `#` or a `case`) is also read word by word, so a listed word inside a string of such a
+  line can be matched. `readonly` and `restricted` deny patterns read it the same way, and `restricted` refuses a backslash
+  and a newline inside a word or an operator (after a space, the usual way to cut a long command, nothing changes).
 - **Sessions on a `readonly`, `restricted` or approval server have no terminal.** Full-screen programs, password prompts,
   `docker exec -it` and a shell opened on its own do not work there, a command that reads its input gets none, and `.bashrc`
   and `.zshrc` are not read (the login profile is). `ssh_session_start` says when it opened such a session. Other servers,

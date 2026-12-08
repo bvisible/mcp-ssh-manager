@@ -26,6 +26,7 @@ import path from 'path';
 import crypto from 'crypto';
 import fs from 'fs';
 import { READONLY_BLOCKED_TOOLS, COMMAND_BEARING_TOOLS } from './policy.js';
+import { commandReadings } from './shell-segments.js';
 import { logger } from './logger.js';
 
 /** Never ask (default — v3 behaviour). */
@@ -72,7 +73,9 @@ export const MAX_SOCKET_PATH = 104;
 // through without reading, which is worse than no prompt at all.
 const DESTRUCTIVE_COMMAND_PATTERNS = [
   /\brm\s+(-[a-zA-Z]*\s+)*-?[a-zA-Z]*[rf]/,
-  /\bdd\s+.*\bof=/,
+  // Written so that each stops where the same name comes again: `.*` would take
+  // quadratic time on a long line that repeats it.
+  /\bdd\s+(?!\s)(?:(?!\bdd\s).)*?\bof=/,
   /\bmkfs(\.\w+)?\b/,
   /\b(shutdown|reboot|halt|poweroff)\b/,
   /\bsystemctl\s+(stop|disable|mask)\b/,
@@ -81,9 +84,19 @@ const DESTRUCTIVE_COMMAND_PATTERNS = [
   /\bchmod\s+-R\s+0?777\b/,
   // No \b before -F: a space and a hyphen are both non-word characters,
   // so there is no word boundary between them and the pattern never matched.
-  /\b(iptables|nft)\b.*\s(-F|--flush|flush)(\s|$)/,
-  /:\(\)\s*\{.*\}\s*;/,
+  /\b(?:iptables|nft)\b(?:(?!\b(?:iptables|nft)\b).)*?\s(-F|--flush|flush)(\s|$)/,
+  /:\(\)\s*\{(?:(?!:\(\)\s*\{).)*?\}\s*;/,
 ];
+
+// `$_` holds the last argument of the command before, so a line can complete a
+// name with it (`echo m; r$_`) or make it one, which no reading follows. As a
+// plain argument (`mkdir new && cd $_`) it does neither. Where it is followed as
+// PowerShell or Perl would follow theirs (`$_.Name`, `$_ = …`), it is not one.
+const NAME_FROM_LAST_ARGUMENT = new RegExp([
+  /[A-Za-z]["']*\$\{?_(?![A-Za-z0-9_])/,
+  /\$(?:\{_\}|_(?![A-Za-z0-9_]))["']*[A-Za-z]/,
+  /(?:^|[;&|\n]|\b(?:then|do|else|if|while|exec|command|env|nohup|xargs)\b|-exec(?:dir)?\b)[ \t]*["']*\$\{?_(?![A-Za-z0-9_]|\}?["']*[ \t]*(?:[.=[]|->))/
+].map(part => part.source).join('|'));
 
 /**
  * Where the control plane listens.
@@ -128,16 +141,22 @@ export function approvalMode(serverConfig) {
  *
  * @param {string} toolName - MCP tool name
  * @param {string} [command] - Command string, for command-bearing tools
+ * @param {string} [platform] - The server's platform, `windows` for PowerShell
  * @returns {boolean} True when the action deserves a human
  */
-export function isDestructive(toolName, command) {
+export function isDestructive(toolName, command, platform) {
   if (READONLY_BLOCKED_TOOLS.has(toolName)) return true;
   // A tunnel opens a network path to or from the server. readonly still allows
   // one that stays on this machine, so it is not in that set, but a human is
   // asked before one opens.
   if (toolName === 'ssh_tunnel_create') return true;
   if (COMMAND_BEARING_TOOLS.has(toolName) && typeof command === 'string') {
-    return DESTRUCTIVE_COMMAND_PATTERNS.some(re => re.test(command));
+    // On what the shell makes of the line, as well as on the line: `r""m` is `rm`.
+    // PowerShell's `$_` is the object in the pipe, not the last argument.
+    if (String(platform).toLowerCase() !== 'windows' && NAME_FROM_LAST_ARGUMENT.test(command)) return true;
+    // A line that could not be read to the end is one to ask about.
+    const { finds, overflow } = commandReadings(command);
+    return overflow || DESTRUCTIVE_COMMAND_PATTERNS.some(finds);
   }
   return false;
 }
@@ -153,7 +172,7 @@ export function needsApproval(serverConfig, toolName, command) {
   const mode = approvalMode(serverConfig);
   if (mode === ASK_NEVER) return false;
   if (mode === ASK_ALWAYS) return true;
-  return isDestructive(toolName, command);
+  return isDestructive(toolName, command, serverConfig?.platform);
 }
 
 /**
@@ -290,7 +309,7 @@ export function buildRequest(serverConfig, toolName, sanitizedArgs, command) {
     mode: serverConfig?.mode || 'unrestricted',
     tool: toolName,
     command,
-    destructive: !isReadOnlyAction(toolName, sanitizedArgs) && isDestructive(toolName, command),
+    destructive: !isReadOnlyAction(toolName, sanitizedArgs) && isDestructive(toolName, command, serverConfig?.platform),
     args: sanitizedArgs,
   };
 }

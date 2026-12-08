@@ -18,7 +18,7 @@
  */
 
 import { logger } from './logger.js';
-import { commandWordProblem, readSegments, splitShellCommand } from './shell-segments.js';
+import { commandReadings, commandWordProblem, splitShellCommand } from './shell-segments.js';
 
 const MODE_UNRESTRICTED = 'unrestricted';
 const MODE_READONLY = 'readonly';
@@ -93,13 +93,13 @@ const READONLY_DENY_REGEX = [
   /(^|[\s;&|]|\/s?bin\/)dnf\s+(install|remove|update|upgrade)/,
   /(^|[\s;&|]|\/s?bin\/)pip\s+(install|uninstall)/,
   /(^|[\s;&|]|\/s?bin\/)npm\s+(install|uninstall|publish)/,
-  /(^|[\s;&|]|\/s?bin\/)git\s+(reset\s+--hard|push\s+.*--force|clean\s+-fd?)/,
+  /(^|[\s;&|]|\/s?bin\/)git\s+(reset\s+--hard|push\s+(?!\s)(?:(?![\s;&|]git\s+push\s).)*?--force|clean\s+-fd?)/,
   />\s*\/(?!dev\/null|dev\/stdout|dev\/stderr|tmp)/, // redirect to non-tmp/non-devnull file
   />>\s*\/(?!dev\/null|tmp)/,                          // append-redirect to non-tmp file
   /\|\s*sh(\s|$)/,
   /\|\s*bash(\s|$)/,
-  /curl\s+[^|]*\|\s*(sh|bash)/,
-  /wget\s+[^|]*\|\s*(sh|bash)/,
+  /curl\s+(?!\s)(?:(?!curl\s)[^|])*\|\s*(sh|bash)/,
+  /wget\s+(?!\s)(?:(?!wget\s)[^|])*\|\s*(sh|bash)/,
 ];
 
 /**
@@ -277,23 +277,19 @@ export function evaluatePolicy(serverConfig, toolName, command, args) {
       // and backticks: `echo $(rm -rf x)` has no space before its `rm`.
       // Each of them as the shell reads it too: `r\<newline>m`, `r""m` and `r${x}m` are `rm`.
       // And as the command it is inside a group: `(rm x)`, `{rm x}` and `if "rm" x` run `rm` (GHSA-c577-5jq9-pqq3).
-      const { segments, substitutions } = splitShellCommand(command);
-      const { texts, unreadable } = readSegments([...segments, ...substitutions]);
+      const { finds, unreadable } = commandReadings(command);
       if (unreadable) {
         return {
           allowed: false,
           reason: `Command refused on server "${serverConfig.name}" (mode: readonly): it uses ${unreadable}, which the destructive patterns cannot follow.`,
         };
       }
-      for (const text of [command, ...texts]) {
-        for (const re of READONLY_DENY_REGEX) {
-          if (re.test(text)) {
-            return {
-              allowed: false,
-              reason: `Command refused on server "${serverConfig.name}" (mode: readonly): matches built-in destructive pattern ${re}.`,
-            };
-          }
-        }
+      const destructive = READONLY_DENY_REGEX.find(finds);
+      if (destructive) {
+        return {
+          allowed: false,
+          reason: `Command refused on server "${serverConfig.name}" (mode: readonly): matches built-in destructive pattern ${destructive}.`,
+        };
       }
     }
     return { allowed: true };
@@ -337,12 +333,9 @@ export function evaluatePolicy(serverConfig, toolName, command, args) {
     // A DENY pattern is tested on what each command is as typed and on what the
     // shell makes of it: `r""m`, `r\m`, `r${x}m` and a backslash-newline inside the
     // name all run `rm` (GHSA-4fp4-fggm-cf5c). The ALLOW patterns stay on the text as typed.
-    const { texts: readings, unreadable, guessed } = readSegments(segments);
-    for (const re of deny) {
-      for (const text of [command, ...readings]) {
-        if (re.test(text)) return refuse(`matches DENY pattern ${re}`);
-      }
-    }
+    const { finds, unreadable, guessed } = commandReadings(command);
+    const denied = deny.find(finds);
+    if (denied) return refuse(`matches DENY pattern ${denied}`);
 
     if (allow.length === 0) {
       return refuse('no ALLOW_PATTERNS configured — restricted mode requires an explicit allowlist');
