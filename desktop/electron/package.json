@@ -1,7 +1,7 @@
 {
   "name": "ssh-manager-desktop",
   "productName": "SSH Manager",
-  "version": "4.4.9",
+  "version": "4.4.10",
   "private": true,
   "description": "The SSH Manager control plane as a desktop application",
   "main": "main.js",

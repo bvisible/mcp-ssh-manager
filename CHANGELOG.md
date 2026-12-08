@@ -5,7 +5,12 @@ All notable changes to MCP SSH Manager will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [4.4.10] - 2026-12-08
+
+**Two security fixes: `readonly`, `restricted` and approval `destructive` now judge a command as the shell will run
+it, in a persistent session too.** One change you may notice: on a server with `readonly`, `restricted` or approval, a
+session has no terminal. Details in [GHSA-m8j2-5c59-g666](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-m8j2-5c59-g666)
+and [GHSA-m78v-cj8x-vppq](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-m78v-cj8x-vppq).
 
 ### Security
 
