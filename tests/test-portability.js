@@ -107,6 +107,70 @@ function testFileZillaKeepsOnlySftp() {
   ok('FileZilla: SFTP entries only, FTP reported and skipped');
 }
 
+/** A site manager holding one SFTP site called "web", with these elements added to it. */
+const siteManager = elements => write('sitemanager.xml', `<?xml version="1.0" encoding="UTF-8"?>
+<FileZilla3 version="3.71.0" platform="*nix"><Servers>
+<Server><Host>sftp.example.com</Host><Port>22</Port><Protocol>1</Protocol>
+<User>deploy</User><Name>web</Name>${elements}</Server>
+</Servers></FileZilla3>`);
+
+function testFileZillaRemoteDir() {
+  const read = {
+    '1 0 3 var 3 www 4 html': '/var/www/html',
+    '1 0': '/',
+    // Type 0 was "default" in old versions; 9 is Cygwin.
+    '0 0 3 var': '/var',
+    '9 0 8 cygdrive 1 c': '/cygdrive/c',
+    // Only the lengths tell these names from the numbers around them.
+    '1 0 4 home 7 my site 4 2024 5 3 var': '/home/my site/2024/3 var',
+    '1 0 4 www  3  a ': '/www / a ',
+    // The lengths count characters after the XML entities are read, not bytes.
+    '1 0 3 R&amp;D 4 it&apos;s 3 &lt;a&#62;': '/R&D/it\'s/<a>',
+    '1 0 1 웹 3 사이트': '/웹/사이트',
+    // An emoji is one character to FileZilla on Linux and macOS, two on Windows.
+    '1 0 3 a😀b 3 www': '/a😀b/www',
+    '1 0 4 a😀b 3 www': '/a😀b/www',
+    // Written by hand rather than by FileZilla.
+    ' /var/www ': '/var/www',
+    '~/site': '~/site',
+    '': undefined,
+  };
+  for (const [written, expected] of Object.entries(read)) {
+    const { servers, warnings } = importFile(siteManager(`<RemoteDir>${written}</RemoteDir>`));
+    assert.strictEqual(servers[0].defaultDir, expected, `RemoteDir "${written}"`);
+    assert.deepStrictEqual(warnings, [], `RemoteDir "${written}"`);
+  }
+  ok('FileZilla: the remote directory is read as the path it stands for');
+}
+
+function testFileZillaUnreadableRemoteDir() {
+  for (const written of [
+    '3 0 2 C: 7 inetpub', '2 5 DKA0: 3 WWW', '4 0 3 WWW', '11 0 3 var', // not Unix paths
+    '1 1 / 3 var', // a prefix, which a Unix path does not have
+    '1 0 3 var 4 ww', '1 0 3 var 3', '1 0 3', '1', // cut short
+    '1 0 3 var 2 www', '1 0 4 var 3 www', '1 0 0  3 var', '1 0 var www', // lengths that do not fit
+    '1 0 3 &#9999999;ab', // no such character
+    // Two emoji, then either "1 a" (Windows) or the end of the first name and "a" (elsewhere).
+    '1 0 4 😀😀 3 1 a',
+  ]) {
+    const { servers, warnings } = importFile(siteManager(`<RemoteDir>${written}</RemoteDir>`));
+    assert.deepStrictEqual(servers, [{ name: 'web', host: 'sftp.example.com', user: 'deploy' }],
+      `the server is kept, without a directory made up from "${written}"`);
+    assert.strictEqual(warnings.length, 1, `"${written}" is reported once`);
+    assert.ok(warnings[0].includes('"web"') && warnings[0].includes(written), warnings[0]);
+  }
+  ok('FileZilla: a remote directory that is not a Unix path is reported, not guessed');
+}
+
+function testFileZillaBookmarkIsNotTheSite() {
+  const bookmark = '<Bookmark><Name>logs</Name><RemoteDir>1 0 3 var 3 log</RemoteDir></Bookmark>';
+  assert.strictEqual(importFile(siteManager(bookmark)).servers[0].defaultDir, undefined,
+    'a site without a directory of its own does not take one from a bookmark');
+  assert.strictEqual(
+    importFile(siteManager(`${bookmark}<RemoteDir>1 0 3 srv</RemoteDir>${bookmark}`)).servers[0].defaultDir, '/srv');
+  ok('FileZilla: the directory of a bookmark is not the directory of the site');
+}
+
 function testPuttyWarnsAboutPpk() {
   const file = write('putty.reg', `Windows Registry Editor Version 5.00
 
@@ -312,6 +376,9 @@ function main() {
     testCsv();
     testSshConfig();
     testFileZillaKeepsOnlySftp();
+    testFileZillaRemoteDir();
+    testFileZillaUnreadableRemoteDir();
+    testFileZillaBookmarkIsNotTheSite();
     testPuttyWarnsAboutPpk();
     testTermiusAndMobaXterm();
     testHostShorthands();
