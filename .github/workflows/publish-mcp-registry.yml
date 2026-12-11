@@ -44,11 +44,21 @@ jobs:
           PUBLISHED=$(npm view "mcp-ssh-manager@$VERSION" version)
           test "$PUBLISHED" = "$VERSION"
 
+      # The newest registry release that carries the Linux binary, not simply
+      # "latest": on 2026-12-11 v1.8.25 was published with no file attached, so
+      # the `latest/download` address answered 404 and the 4.4.11 publication
+      # stopped on "not in gzip format". `curl -f` makes such a failure say what it is.
       - name: Install mcp-publisher
         if: steps.version.outputs.prerelease == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          curl -sL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" \
-            | tar xz mcp-publisher
+          ASSET=mcp-publisher_linux_amd64.tar.gz
+          URL=$(gh api repos/modelcontextprotocol/registry/releases --jq \
+            "[.[] | select(.draft == false and .prerelease == false) | .assets[] | select(.name == \"$ASSET\")][0].browser_download_url")
+          test -n "$URL"
+          echo "Downloading $URL"
+          curl -fsSL "$URL" | tar xz mcp-publisher
           sudo mv mcp-publisher /usr/local/bin/
           mcp-publisher --help | head -3
 
