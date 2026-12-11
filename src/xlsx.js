@@ -191,7 +191,7 @@ const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '
 const escape = value => String(value).replace(/[&<>"']/g, c => ESCAPES[c]);
 
 const UNESCAPES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: '\'' };
-const unescape = text => text.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);/g,
+export const unescape = text => text.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);/g,
   (_, entity) => {
     if (entity[0] !== '#') return UNESCAPES[entity];
     return String.fromCodePoint(entity[1] === 'x'

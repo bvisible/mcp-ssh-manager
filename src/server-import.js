@@ -26,7 +26,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { execFileSync } from 'child_process';
-import { readSheet } from './xlsx.js';
+import { readSheet, unescape } from './xlsx.js';
 import { logger } from './logger.js';
 
 /**
@@ -167,6 +167,55 @@ function splitCsv(text) {
   return rows;
 }
 
+/** The server types whose paths are names behind slashes, as FileZilla numbers them: default, Unix, z/VM, Cygwin. */
+const FILEZILLA_SLASH_TYPES = ['0', '1', '6', '9'];
+
+/**
+ * The names of a FileZilla path, each written as ` <length> <name>`.
+ *
+ * @param {string[]} units - The whole value, cut into what the lengths count
+ * @param {number} at - Where the names start
+ * @returns {string|null} The path, or null when a length does not fit
+ */
+function joinFilezillaNames(units, at) {
+  let result = '';
+  while (at < units.length) {
+    const length = /^ ([1-9]\d{0,4}) /.exec(units.slice(at, at + 7).join(''));
+    if (!length) return null;
+    const start = at + length[0].length;
+    at = start + Number(length[1]);
+    if (at > units.length) return null;
+    result += `/${units.slice(start, at).join('')}`;
+  }
+  return result || '/';
+}
+
+/**
+ * The directory a FileZilla `RemoteDir` stands for.
+ *
+ * `/var/www` is written `1 0 3 var 3 www`: the server type, the length of a
+ * prefix that Unix paths do not have, then every name after its length. A name
+ * may hold spaces and digits, so only the lengths tell where it ends.
+ *
+ * @param {string} raw - The text of the element, not trimmed: a name may end in a space
+ * @returns {string|null} The path, '' when there is none, null when it cannot be read as a Unix path
+ */
+function filezillaPath(raw) {
+  let text;
+  try { text = unescape(raw); } catch { return null; } // `&#9999999;` is no character
+  // FileZilla always starts with the type. Anything else was written by hand.
+  if (!/^\s*\d+(\s|$)/.test(text)) return text.trim();
+
+  const head = /^(\d+) 0(?= |$)/.exec(text);
+  if (!head || !FILEZILLA_SLASH_TYPES.includes(head[1])) return null;
+  // The lengths count UTF-16 units when FileZilla ran on Windows and code
+  // points elsewhere, which differ for an emoji. Only one of them fits, short
+  // of a contrived name; then there is no telling which path was meant.
+  const [windows, elsewhere] = [text.split(''), [...text]].map(units => joinFilezillaNames(units, head[0].length));
+  if (windows !== null && elsewhere !== null && windows !== elsewhere) return null;
+  return windows ?? elsewhere;
+}
+
 /* ------------------------------------------------------------------ readers */
 
 /** @type {{id: string, label: string, detect: (name: string, text: string) => boolean, parse: (text: string, file: string, warnings: string[]) => ImportedServer[]}[]} */
@@ -226,29 +275,39 @@ export const READERS = [
     label: 'FileZilla (sitemanager.xml)',
     detect: (name, text) => /sitemanager\.xml$/i.test(name) || text.includes('<FileZilla3'),
     parse(text, file, warnings) {
-      const value = (block, tag) =>
-        new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`).exec(block)?.[1]?.trim() || '';
+      const content = (block, tag) =>
+        new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`).exec(block)?.[1] || '';
+      const value = (block, tag) => content(block, tag).trim();
       /** @type {ImportedServer[]} */
       const servers = [];
       for (const match of text.matchAll(/<Server[\s>]([\s\S]*?)<\/Server>/g)) {
         const block = match[1];
+        const name = value(block, 'Name') || value(block, 'Host');
         // FileZilla protocol 1 is SFTP. FTP entries are not SSH servers and
         // importing them would produce hosts that can never connect.
         if (value(block, 'Protocol') !== '1') {
-          const skipped = value(block, 'Name') || value(block, 'Host');
-          warnings.push(`"${skipped}" is not SFTP — skipped`);
+          warnings.push(`"${name}" is not SFTP — skipped`);
           continue;
         }
         const server = normalise({
-          name: value(block, 'Name') || value(block, 'Host'),
+          name,
           host: value(block, 'Host'),
           user: value(block, 'User'),
           port: value(block, 'Port'),
           keyPath: value(block, 'Keyfile'),
-          defaultDir: value(block, 'RemoteDir').replace(/^\d+\s+\d+\s+/, '') || '',
           description: value(block, 'Comments'),
         }, warnings);
-        if (server) servers.push(server);
+        if (!server) continue;
+        // A bookmark inside the site has a RemoteDir too, which is not the site's.
+        const site = block.split('</Bookmark>').map(part => part.split('<Bookmark>')[0]).join('');
+        const remoteDir = content(site, 'RemoteDir');
+        const defaultDir = filezillaPath(remoteDir);
+        if (defaultDir === null) {
+          warnings.push(`"${name}" has remote directory "${remoteDir}" — ignored, not a Unix path`);
+        }
+        // Set here because normalise() would trim a name that ends in a space.
+        if (defaultDir) server.defaultDir = defaultDir;
+        servers.push(server);
       }
       return servers;
     },
