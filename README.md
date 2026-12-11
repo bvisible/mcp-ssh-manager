@@ -25,7 +25,7 @@
 [![Desktop app downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fbvisible%2Fmcp-ssh-manager%2Fstats%2Fdesktop.json&style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/latest)
 [![GitHub stars](https://img.shields.io/github/stars/bvisible/mcp-ssh-manager?style=flat-square&color=c04500)](https://github.com/bvisible/mcp-ssh-manager/stargazers)
 [![MCP Toplist](https://mcptoplist.com/badge/io.github.bvisible%2Fmcp-ssh-manager.svg)](https://mcptoplist.com/server/io.github.bvisible%2Fmcp-ssh-manager)
-[![Version](https://img.shields.io/badge/release-4.4.10-c04500?style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.10)
+[![Version](https://img.shields.io/badge/release-4.4.11-c04500?style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.11)
 [![Claude Code](https://img.shields.io/badge/Claude_Code-Compatible-5A67D8?style=flat-square&logo=anthropic)](https://claude.ai/code)
 [![OpenAI Codex](https://img.shields.io/badge/OpenAI_Codex-Compatible-00A67E?style=flat-square&logo=openai)](https://openai.com/codex)
 [![MCP](https://img.shields.io/badge/MCP-Server-orange?style=flat-square)](https://modelcontextprotocol.io)
@@ -58,9 +58,9 @@ An MCP SSH server is the most dangerous tool you can hand an agent: a shell on m
 
 ## Choose your workspace
 
-**Desktop application (`4.4.10`):** one installation with its own runtime,
+**Desktop application (`4.4.11`):** one installation with its own runtime,
 terminal, file browser and server settings. No separate Node.js or npm
-installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.10):
+installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.11):
 
 | Platform | File | Signature |
 |---|---|---|
@@ -68,7 +68,7 @@ installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases
 | Windows x64 / arm64 | `…-setup.exe` | **Not code-signed yet.** Windows shows *"Windows protected your PC"*: *More info → Run anyway*. Check the file against the SHA-256 in `release-manifest-win32.json` on the release (`ssh-manager app` does it for you). Signing comes in a later release. |
 | Linux x64 | `.deb`, `.AppImage` | Unsigned, as Linux packages usually are |
 
-**Already using npm / the CLI?** `npm update -g mcp-ssh-manager` brings 4.4.10,
+**Already using npm / the CLI?** `npm update -g mcp-ssh-manager` brings 4.4.11,
 and the V4 engine runs without an interface, from your existing `.env`, TOML or
 process variables — no automatic import, no forced wizard, no approval prompt
 unless you enable one per server. The one behaviour that tightens is **SSH
@@ -721,6 +721,8 @@ The hero animation ships twice, light and dark, swapped by `<picture>` on `prefe
 ---
 
 ## What's new
+
+**[4.4.11](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.11) — a security fix: `ssh-manager export` no longer writes passwords.** An export to `.env` or `.toml` wrote each server's password, key passphrase and sudo password in clear, the ones held in the encrypted vault included, while the command said that no password is included ([GHSA-pvxm-ghmq-49mq](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-pvxm-ghmq-49mq), reported by @agerescue). It now leaves the three out, as the `.csv` and `.xlsx` exports always did. **If you exported to `.env` or `.toml` with an earlier release, that file holds your passwords: delete it, and change them if it was shared or committed.** Also: the FileZilla import reads a site's remote directory as the path it stands for (#211, by @agerescue).
 
 **[4.4.10](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.10) — two security fixes: `readonly`, `restricted` and approval `destructive` judge a command as the shell will run it.** A line sent into a persistent session could be rebuilt by the shell or the terminal after it had been checked ([GHSA-m8j2-5c59-g666](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-m8j2-5c59-g666), high, reported by @hgrgr). A quote or a backslash inside a command name passed approval, and some redirections passed `readonly` ([GHSA-m78v-cj8x-vppq](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-m78v-cj8x-vppq), high). Both are closed. On a server with `readonly`, `restricted` or approval, a session now has no terminal, so full-screen programs and password prompts do not work there, and approval may ask a little more often. These three remain guard rails, not a sandbox.
 

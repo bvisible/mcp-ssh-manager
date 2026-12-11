@@ -5,6 +5,37 @@ All notable changes to MCP SSH Manager will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.4.11] - 2026-12-11
+
+**A security fix: `ssh-manager export` no longer writes passwords, key passphrases or sudo passwords.** If you ever ran it
+to a `.env` or `.toml` file, that file holds them: delete it, and change the passwords if it was shared, committed or
+synced. Details in [GHSA-pvxm-ghmq-49mq](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-pvxm-ghmq-49mq).
+
+### Security
+
+- **An export no longer carries a secret** ([GHSA-pvxm-ghmq-49mq](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-pvxm-ghmq-49mq),
+  reported by @agerescue). `ssh-manager export servers.env` and `servers.toml` wrote each server's password, key passphrase and
+  sudo password in clear, the ones held in the encrypted vault included (the loader decrypts them), into a file created readable by
+  every user of the machine (mode 0644 under the usual umask), while the command, its help and this README said that no password
+  is included. The `.csv` and `.xlsx` exports never held a secret. `.env` and `.toml` now leave the three out, and a test runs the
+  command for all four formats on a server from the vault and one from the environment. Affects every release from 4.0.0, which
+  added the command.
+
+### Changed
+
+- **A `.env` or `.toml` export no longer round-trips a password.** A server whose password you want to keep belongs in the vault:
+  `ssh-manager vault import` moves the passwords of a `.env`, and `ssh-manager vault add <name>` sets one. The engine reads the
+  vault whichever client starts it, Codex included. The loader's own writers keep writing secrets by default, which the
+  conversion of a `.env` to TOML needs.
+
+### Fixed
+
+- **The FileZilla import reads a site's remote directory as the path it stands for** (#211, by @agerescue). FileZilla writes
+  `/var/www/html` as `1 0 3 var 3 www 4 html`; the importer stored `3 var 3 www 4 html`, so `ssh_execute` without `cwd` ran
+  `cd -- '3 var 3 www 4 html'` and failed. The names are now read by their lengths, as FileZilla's own code does. A value that is not
+  a Unix path, or whose lengths do not fit, is reported in the import notes and the server is imported without a default directory.
+  A bookmark's directory is no longer taken for its site's. Servers already imported keep the directory they have: edit it.
+
 ## [4.4.10] - 2026-12-08
 
 **Two security fixes: `readonly`, `restricted` and approval `destructive` now judge a command as the shell will run
