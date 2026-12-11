@@ -164,9 +164,11 @@ async function doExport(args) {
   case '.xlsx': fs.writeFileSync(file, toXlsx(servers)); break;
   case '.csv': fs.writeFileSync(file, toCsv(servers), 'utf8'); break;
     // .env and .toml are the loader's own writers, so a round trip through this
-    // tool produces a file it would itself have written.
-  case '.toml': fs.writeFileSync(file, loader.exportToToml(), 'utf8'); break;
-  case '.env': fs.writeFileSync(file, loader.exportToEnv(), 'utf8'); break;
+    // tool produces a file it would itself have written. Without the secrets: the
+    // loader holds every server's password, passphrase and sudo password, the ones
+    // from the encrypted vault included, and this file is one people send around.
+  case '.toml': fs.writeFileSync(file, loader.exportToToml({ includeSecrets: false }), 'utf8'); break;
+  case '.env': fs.writeFileSync(file, loader.exportToEnv({ includeSecrets: false }), 'utf8'); break;
   default:
     console.error(`${RED}Don't know how to write ${extension || 'a file with no extension'}.${RESET}`);
     console.error(`${DIM}Use .xlsx, .csv, .env or .toml${RESET}`);

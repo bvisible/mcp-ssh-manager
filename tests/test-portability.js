@@ -8,10 +8,15 @@ import assert from 'assert';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import zlib from 'zlib';
+import { execFileSync } from 'child_process';
+import TOML from '@iarna/toml';
+import dotenv from 'dotenv';
 import { readSheet, writeSheet } from '../src/xlsx.js';
 import { importFile, plan } from '../src/server-import.js';
 import { toCsv, toXlsx, template } from '../src/server-export.js';
+import { ConfigLoader } from '../src/config-loader.js';
 
 let passed = 0;
 function ok(label) { console.log(`\x1b[32m✓\x1b[0m ${passed + 1}. ${label}`); passed++; }
@@ -90,6 +95,77 @@ Include ~/.ssh/conf.d/*
   assert.ok(warnings.some(w => w.includes('Include')),
     'an Include that was not followed has to be said out loud');
   ok('~/.ssh/config: wildcards skipped, aliases collapsed, ProxyJump and Include handled');
+}
+
+/**
+ * `ssh-manager export` for every format, end to end, on servers whose secrets
+ * come from the two places they live: the encrypted vault and the environment.
+ * The .csv and .xlsx writers never had a secret; the .env and .toml writers
+ * are the loader's own, and wrote all three while the command said it did not.
+ */
+function testCliExportKeepsSecretsOut() {
+  const home = path.join(scratch, 'export-home');
+  fs.mkdirSync(home, { recursive: true });
+  // Nothing of the real machine: no SSH_* variable, a home of its own, no keychain.
+  const base = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('SSH_')));
+  const env = {
+    ...base, HOME: home, USERPROFILE: home,
+    SSH_MANAGER_HOME: path.join(home, '.ssh-manager'), SSH_MANAGER_KEY_SOURCE: 'file',
+  };
+  const secrets = ['vault-password-7', 'vault-phrase-7', 'vault-sudo-7', 'env-password-7', 'env-phrase-7', 'env-sudo-7'];
+
+  const store = new URL('../src/secret-store.js', import.meta.url).href;
+  execFileSync(process.execPath, ['--input-type=module', '-e', `
+    const { SecretStore } = await import(${JSON.stringify(store)});
+    new SecretStore().setServer('vaulted', { host: 'vault.example.com', user: 'deploy',
+      password: 'vault-password-7', passphrase: 'vault-phrase-7', sudoPassword: 'vault-sudo-7' });
+  `], { env, cwd: scratch, stdio: 'pipe' });
+
+  const cli = fileURLToPath(new URL('../cli/ssh-manager.js', import.meta.url));
+  const runExport = file => execFileSync(process.execPath, [cli, 'export', file], {
+    env: {
+      ...env,
+      SSH_SERVER_FROMENV_HOST: 'env.example.com', SSH_SERVER_FROMENV_USER: 'deploy',
+      SSH_SERVER_FROMENV_PASSWORD: 'env-password-7', SSH_SERVER_FROMENV_PASSPHRASE: 'env-phrase-7',
+      SSH_SERVER_FROMENV_SUDO_PASSWORD: 'env-sudo-7',
+    },
+    cwd: scratch, encoding: 'utf8', stdio: 'pipe',
+  });
+
+  for (const extension of ['env', 'toml', 'csv', 'xlsx']) {
+    const file = path.join(scratch, `exported.${extension}`);
+    const said = runExport(file);
+    const text = extension === 'xlsx'
+      ? readSheet(fs.readFileSync(file)).flat().join('\n')
+      : fs.readFileSync(file, 'utf8');
+    for (const secret of secrets) {
+      assert.ok(!text.includes(secret),
+        `the .${extension} export wrote "${secret}" while saying that no password is included`);
+    }
+    for (const host of ['vault.example.com', 'env.example.com']) {
+      assert.ok(text.includes(host), `the .${extension} export must still carry ${host}`);
+    }
+    assert.ok(said.includes('No passwords or passphrases are included.'), `the .${extension} export says what it did`);
+  }
+  ok('ssh-manager export writes no secret in .env, .toml, .csv or .xlsx, from the vault or the environment');
+
+  // The loader's writers keep their own default: the conversion of a .env to
+  // TOML for Codex needs the secrets, and only the CLI export asks to leave them out.
+  const loader = new ConfigLoader();
+  loader.servers.set('x', { host: 'x.example.com', user: 'u', password: 'pw', passphrase: 'ph', sudoPassword: 'su' });
+  const toml = TOML.parse(loader.exportToToml()).ssh_servers.x;
+  const dotEnv = dotenv.parse(loader.exportToEnv());
+  assert.deepStrictEqual([toml.password, toml.passphrase, toml.sudo_password], ['pw', 'ph', 'su']);
+  assert.deepStrictEqual([dotEnv.SSH_SERVER_X_PASSWORD, dotEnv.SSH_SERVER_X_PASSPHRASE, dotEnv.SSH_SERVER_X_SUDO_PASSWORD],
+    ['pw', 'ph', 'su']);
+  const bare = TOML.parse(loader.exportToToml({ includeSecrets: false })).ssh_servers.x;
+  assert.ok(!('password' in bare) && !('passphrase' in bare) && !('sudo_password' in bare),
+    'without secrets the TOML holds none of the three');
+  assert.strictEqual(bare.host, 'x.example.com', 'and it still holds the server');
+  const bareEnv = dotenv.parse(loader.exportToEnv({ includeSecrets: false }));
+  assert.ok(!('SSH_SERVER_X_PASSWORD' in bareEnv) && !('SSH_SERVER_X_PASSPHRASE' in bareEnv)
+    && !('SSH_SERVER_X_SUDO_PASSWORD' in bareEnv), 'without secrets the .env holds none of the three');
+  ok('the loader still writes secrets by default, and leaves them out when asked');
 }
 
 function testFileZillaKeepsOnlySftp() {
@@ -316,6 +392,7 @@ function main() {
     testTermiusAndMobaXterm();
     testHostShorthands();
     testNoSecretEverLeaves();
+    testCliExportKeepsSecretsOut();
     testImportIsAdditive();
     testOversizedArchiveIsRefused();
     testStyledEmptyCellKeepsItsNeighbour();
