@@ -5,6 +5,37 @@ All notable changes to MCP SSH Manager will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.4.12] - 2026-12-17
+
+**A security fix: `ssh-manager sync pull`, the terminal command, no longer copies symbolic links, and the vault refuses an
+authentication tag that is not 16 bytes.** One change you may notice: a pull from the terminal leaves a server's symbolic
+links behind, as an `ssh_sync` pull has since 4.4.9. Details in
+[GHSA-p468-8v3w-f9mx](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-p468-8v3w-f9mx) and
+[GHSA-qc64-rg59-hf8m](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-qc64-rg59-hf8m).
+
+### Security
+
+- **The terminal's `ssh-manager sync pull` no longer writes through a link a server sends**
+  ([GHSA-p468-8v3w-f9mx](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-p468-8v3w-f9mx), reported by
+  @0xluk3). 4.4.9 fixed this for the `ssh_sync` tool; the command of the same name in the terminal still ran
+  `rsync -avz` for a pull, an option that has rsync create a symbolic link it is sent and write the files that follow
+  through it, so a compromised server could reach files of yours outside the destination. The command reads servers from
+  the `.env` only: one kept in the vault or in a TOML file was never reachable by it. Affects every release from 3.2.2,
+  the first that installs the `ssh-manager` command from npm.
+- **The vault and a recovery file refuse an authentication tag that is not 16 bytes**
+  ([GHSA-qc64-rg59-hf8m](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-qc64-rg59-hf8m), reported by
+  @hufng07). Values are encrypted with AES-256-GCM and a 16-byte tag. Node before 26 accepts a tag of 4 to 15 bytes on
+  decryption unless it is told the length, so whoever could write the vault file or a recovery file needed about 2^32
+  tries, not 2^128, to forge a secret. Seen on Node 18 and 24; Node 26 already refuses it. The risk is low: it takes write
+  access to the file, and every try is a decryption that fails. Everything SSH Manager has written carries 16 bytes, so no
+  existing vault or recovery file is affected.
+
+### Changed
+
+- **`ssh-manager sync pull` no longer copies symbolic links.** The other files arrive, and the command says that links are
+  not copied. A push is unchanged. `tests/test-cli-sync.js` runs the real script with a stand-in `rsync` and checks both
+  directions.
+
 ## [4.4.11] - 2026-12-11
 
 **A security fix: `ssh-manager export` no longer writes passwords, key passphrases or sudo passwords.** If you ever ran it

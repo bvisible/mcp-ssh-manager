@@ -32,6 +32,7 @@ const VAULT_VERSION = 1;
 const ALGORITHM = 'aes-256-gcm';
 const KEY_BYTES = 32;
 const IV_BYTES = 12;
+const TAG_BYTES = 16;
 
 // Keychain coordinates. One service name per platform tool, one account.
 const KEYCHAIN_SERVICE = 'mcp-ssh-manager';
@@ -265,8 +266,15 @@ export function decryptValue(encoded, key) {
     throw new Error('Malformed encrypted value');
   }
   const [, iv, tag, ciphertext] = parts;
-  const decipher = crypto.createDecipheriv(ALGORITHM, key, Buffer.from(iv, 'base64'));
-  decipher.setAuthTag(Buffer.from(tag, 'base64'));
+  // Node before 26 takes a GCM tag of 4 to 15 bytes unless it is told the length
+  // (DEP0182), which would cut the check on a modified value from 128 to 32 bits.
+  // encryptValue always writes 16.
+  const tagBytes = Buffer.from(tag, 'base64');
+  if (tagBytes.length !== TAG_BYTES) {
+    throw new Error('Malformed encrypted value');
+  }
+  const decipher = crypto.createDecipheriv(ALGORITHM, key, Buffer.from(iv, 'base64'), { authTagLength: TAG_BYTES });
+  decipher.setAuthTag(tagBytes);
   return Buffer.concat([
     decipher.update(Buffer.from(ciphertext, 'base64')),
     decipher.final()

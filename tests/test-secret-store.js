@@ -77,6 +77,24 @@ function testTamperingIsDetected() {
   ok('tampering, a wrong key and malformed input all throw instead of returning garbage');
 }
 
+function testShortAuthTagsAreRefused() {
+  // Node before 26 takes a GCM tag of 4 to 15 bytes unless it is told the length
+  // (DEP0182, end of life in 26): a forged value then needs 2^32 tries, not 2^128.
+  const key = crypto.randomBytes(32);
+  const encrypted = encryptValue(PASSWORD, key);
+  const [prefix, iv, tag, ciphertext] = encrypted.split(':');
+  const full = Buffer.from(tag, 'base64');
+  assert.strictEqual(full.length, 16, 'a tag is written with 16 bytes');
+  for (const length of [0, 1, 4, 8, 12, 15]) {
+    const truncated = [prefix, iv, full.subarray(0, length).toString('base64'), ciphertext].join(':');
+    assert.throws(() => decryptValue(truncated, key), `a ${length}-byte tag must be refused`);
+  }
+  const longer = [prefix, iv, Buffer.concat([full, Buffer.from([0])]).toString('base64'), ciphertext].join(':');
+  assert.throws(() => decryptValue(longer, key), 'and so must a 17-byte one');
+  assert.strictEqual(decryptValue(encrypted, key), PASSWORD, 'while the real value still opens');
+  ok('a GCM tag that is not 16 bytes long is refused, whatever the Node version');
+}
+
 function testSecretsAreNotReadableOnDisk() {
   const store = makeStore();
   store.setServer('PROD', {
@@ -203,6 +221,7 @@ async function main() {
   try {
     testRoundTrip();
     testTamperingIsDetected();
+    testShortAuthTagsAreRefused();
     testSecretsAreNotReadableOnDisk();
     testCrudRoundTrip();
     testListingDoesNotNeedTheKey();

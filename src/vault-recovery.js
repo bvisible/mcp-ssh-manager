@@ -36,6 +36,7 @@ import { SECRET_FIELDS } from './secret-store.js';
 
 const ALGORITHM = 'aes-256-gcm';
 const KEY_BYTES = 32;
+const TAG_BYTES = 16;
 const IV_BYTES = 12;
 const SALT_BYTES = 16;
 
@@ -168,9 +169,13 @@ export function decryptRecoveryContent(content, passphrase) {
     { N: kdf.N, r: kdf.r, p: kdf.p, maxmem: SCRYPT.maxmem }
   );
 
-  const decipher = crypto.createDecipheriv(ALGORITHM, key, Buffer.from(file.iv, 'base64'));
-  decipher.setAuthTag(Buffer.from(file.tag, 'base64'));
+  const decipher = crypto.createDecipheriv(ALGORITHM, key, Buffer.from(file.iv, 'base64'), { authTagLength: TAG_BYTES });
   try {
+    // Node before 26 takes a GCM tag of 4 to 15 bytes unless it is told the length
+    // (DEP0182): a file whose tag is not 16 bytes long is refused like any altered one.
+    const tag = Buffer.from(file.tag, 'base64');
+    if (tag.length !== TAG_BYTES) throw new Error('Unsupported authentication tag length');
+    decipher.setAuthTag(tag);
     const plaintext = Buffer.concat([
       decipher.update(Buffer.from(file.data, 'base64')),
       decipher.final(),

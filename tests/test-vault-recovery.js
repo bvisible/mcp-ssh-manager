@@ -78,6 +78,24 @@ function testTamperingIsDetected() {
   ok('a single flipped byte is detected — authenticated encryption, not just encryption');
 }
 
+function testShortAuthTagsAreRefused() {
+  // The same defect as in the vault (DEP0182): Node before 26 takes a GCM tag of
+  // 4 to 15 bytes unless it is told the length.
+  const file = path.join(scratch, 'short-tag.json');
+  writeRecoveryFile(SERVERS, PASSPHRASE, file);
+  const content = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const full = Buffer.from(content.tag, 'base64');
+  assert.strictEqual(full.length, 16, 'a tag is written with 16 bytes');
+  for (const length of [0, 4, 8, 12, 15]) {
+    fs.writeFileSync(file, JSON.stringify({ ...content, tag: full.subarray(0, length).toString('base64') }));
+    assert.throws(() => readRecoveryFile(file, PASSPHRASE), /Wrong passphrase, or the file has been altered/,
+      `a ${length}-byte tag must be refused`);
+  }
+  fs.writeFileSync(file, JSON.stringify(content));
+  assert.deepStrictEqual(Object.keys(readRecoveryFile(file, PASSPHRASE)), Object.keys(SERVERS), 'the real file still opens');
+  ok('a recovery file whose tag is not 16 bytes long is refused, whatever the Node version');
+}
+
 function testItSaysWhatItHoldsWithoutOpening() {
   const file = path.join(scratch, 'recovery.json');
   const described = describeRecoveryFile(file);
@@ -161,6 +179,7 @@ function main() {
     testRoundTrip();
     testNothingReadableWithoutThePassphrase();
     testTamperingIsDetected();
+    testShortAuthTagsAreRefused();
     testItSaysWhatItHoldsWithoutOpening();
     testWeakPassphrasesAreRefused();
     testTheFileSurvivesLosingTheKey();

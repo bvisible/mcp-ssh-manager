@@ -249,7 +249,8 @@ nothing is filtered out:
 - it is refused into a folder from which a symbolic link, direct or through linked
   folders, leads to one of them or to a folder above them, and into one holding a folder
   that can be written but not listed;
-- a pull copies no symbolic link: rsync would write through a link it had just been sent.
+- a pull copies no symbolic link, from `ssh_sync` or from `ssh-manager sync pull` in the terminal: rsync would write
+  through a link it had just been sent.
 
 This is not a sandbox for the rest of your machine. A server in `unrestricted` mode with
 no `TRANSFER_ROOT` can still write your shell start-up files, `~/.ssh`, other programs of

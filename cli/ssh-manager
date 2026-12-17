@@ -199,6 +199,10 @@ cmd_sync() {
     fi
     
     local rsync_opts="-avz --progress"
+    # A pull is -a without -l: the server chooses what it sends, and rsync writes
+    # through a link it has just been sent, so out of the destination (GHSA-6hxv-f7w2-f858,
+    # fixed in the engine's ssh_sync in 4.4.9; this command kept -a until 4.4.12).
+    local pull_opts="-rptgoDvz --progress"
     
     case "$direction" in
         push)
@@ -206,8 +210,8 @@ cmd_sync() {
             rsync $rsync_opts -e "$ssh_opts" "$source" "$user@$host:$dest"
             ;;
         pull)
-            print_info "Pulling $server:$source to $dest"
-            rsync $rsync_opts -e "$ssh_opts" "$user@$host:$source" "$dest"
+            print_info "Pulling $server:$source to $dest (symbolic links are not copied)"
+            rsync $pull_opts -e "$ssh_opts" "$user@$host:$source" "$dest"
             ;;
         *)
             print_error "Invalid direction: $direction (use push or pull)"
