@@ -5,6 +5,62 @@ All notable changes to MCP SSH Manager will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.4.13] - 2026-12-18
+
+**A security fix: `readonly`, `restricted` and approval `destructive` read nine more spellings of a command the way the
+shell runs it.** One change you may notice: a loop whose words come from input, a substitution or a glob is refused in
+`readonly` and `restricted` where one of them stands as the command or as what `git`, `docker`, `systemctl` and the like
+are asked to do (`for v in $(cat list); do git $v …`); the usual loops (`for f in *.log; do tail -n 1 "$f"; done`,
+`while read l; do echo "$l"; done`) run as before. Details in
+[GHSA-fvqx-3723-q9wg](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-fvqx-3723-q9wg).
+
+### Security
+
+- **Nine spellings ran what the plain command is refused for**
+  ([GHSA-fvqx-3723-q9wg](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-fvqx-3723-q9wg), reported by
+  @juckchang). 4.4.10 made the three checks read a command the way the shell runs it, and these were still missed. Each
+  one ran on a server where the same command, written plainly, is refused or asked about:
+  - a redirection to a file written `>|` or `>&` (`echo x >|/srv/data/out`), in `readonly`;
+  - a redirection cut by a backslash and a newline (`git 2>\⏎ /dev/null clean -fd`);
+  - a command behind an assignment whose value holds a blank (`x="a b" git clean "-fd"`);
+  - a launcher called by its path, or followed by `--`, an option or its value (`/usr/bin/env -- "rm" -rf x`,
+    `env -u X "rm"`, `timeout -s KILL 5 "rm"`, `env -S "rm -rf x"`);
+  - `docker container stop x`, and the other management commands (`docker volume rm`, `docker image prune`,
+    `docker compose down`, `docker-compose stop`);
+  - a parameter the line gives a value: `v=clean; git $v -fd`, `for v in clean; do git $v -fd; done`,
+    `set -- clean; git $1 -fd`, `export`, `declare`. These are read as the word they hold, wherever the line uses them.
+    One filled from input (`read v`, `getopts`, `mapfile`), from a substitution (`v=$(…)`) or from a glob cannot be known:
+    `readonly` and `restricted` refuse it where it stands as the command, as what a launcher starts, as the script of
+    `sh -c` or `eval`, or as the first word after `git`, `docker`, `systemctl`, `service`, `apt`, `yum`, `dnf`, `pip`,
+    `npm`. The arguments of a function defined on the line are treated the same way;
+  - approval's `rm` with long options (`rm --recursive --force x`, and the shorter forms GNU `rm` accepts);
+  - the script of `sh -c`, `bash -c`, `eval` and the like, which was read as typed: `sh -c 'r""m -rf x'` ran `rm -rf x`.
+    It is now read as a line of its own, to a depth of four.
+
+  Affects every release from 3.5.0 to 4.4.12 (4.0.0 to 4.4.12 for approval, which does not exist before).
+- **Options in front of a verb are read.** `git -C dir reset --hard`, `apt-get -y install x`, `docker -H host stop x` and
+  `systemctl --user stop x` were not seen by the `readonly` list, which looked for the verb right after the program. Up to
+  six options, each with its value, are read. `git clean -df`, `-fdx`, `-d -f` and `--force`, and `git push -f`, are read
+  as the force options they are.
+- **A command after `do`, `then` or `{` is tested from where it starts** against `DENY_PATTERNS`: `^git\s+clean` did not
+  match `for … ; do git clean -fd; done`.
+
+### Changed
+
+- **`readonly` refuses `docker compose` and `docker-compose` when they stop, remove or restart** (`down`, `rm`, `stop`,
+  `kill`, `restart`, `pause`, `unpause`), the same as `docker stop`. The `docker` management groups (`container`,
+  `image`, `volume`, `network`, `service` and the others) are read for their `rm`, `stop`, `kill`, `restart`, `prune` and
+  `pause`. `docker ps`, `docker logs`, `docker container ls`, `docker compose ps` and `docker compose logs` are unchanged.
+- **A long line is read in time.** The new patterns stop where the same word comes again, and the parameters a line
+  sets are read to 64 combinations. A line with more than that is asked about by approval and refused by `readonly` and
+  `restricted`, as a line that cannot be read to the end already was.
+- **What stays out of reach, as before:** the value of a parameter the line does not set (`git $RESET --hard`, with
+  `RESET` set on the server), a glob, and the text an interpreter runs other than the script of `sh -c` and `eval`
+  (`python -c`, `awk`). Treat `readonly` as protection against accidents and prompt injection of the common form, and
+  give an account of its own to a server in `readonly` or `restricted` mode.
+- `tests/test-policy-forms.js` runs each line in a real shell, with `git`, `docker` and `rm` replaced by programs that
+  only write down how they were called, and checks that the three modes refuse it and that the ordinary lines still run.
+
 ## [4.4.12] - 2026-12-17
 
 **A security fix: `ssh-manager sync pull`, the terminal command, no longer copies symbolic links, and the vault refuses an

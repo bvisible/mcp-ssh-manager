@@ -66,6 +66,17 @@ export const COMMAND_BEARING_TOOLS = new Set([
 // `./bin/rm` behind `find -exec`, are `rm`). They are the folders programs live
 // in; a directory of any other name is not read as one, or `cat /etc/pam.d/su`
 // would be a `su`.
+// A program's verb can be preceded by options, and an option can take the next word as its
+// value: `git -C dir reset --hard`, `apt-get -y install x`, `docker -H host stop x`,
+// `systemctl --user stop x`. Up to six are read; the value is a word that is no option.
+const OPTIONS = String.raw`(?:\s+-[^\s;&|<>]+(?:\s+[^\s;&|<>-][^\s;&|<>]*)?){0,6}`;
+/** Where a command name can start: the line, a separator, or the folder programs live in. */
+const AT_A_NAME = String.raw`(^|[\s;&|]|\/s?bin\/)`;
+/** `name`, then its options, then what must follow them. */
+const program = (name, rest) => new RegExp(`${AT_A_NAME}${name}${OPTIONS}\\s+${rest}`);
+const DOCKER_OBJECTS = '(?:container|image|volume|network|builder|buildx|service|stack|swarm|secret|config|node|plugin|context|trust|manifest)';
+const COMPOSE_STOPS = '(?:down|rm|stop|kill|restart|pause|unpause)';
+
 const READONLY_DENY_REGEX = [
   /(^|[\s;&|]|\/s?bin\/)rm(\s|$)/,
   /(^|[\s;&|]|\/s?bin\/)rmdir(\s|$)/,
@@ -85,16 +96,23 @@ const READONLY_DENY_REGEX = [
   /(^|[\s;&|]|\/s?bin\/)reboot(\s|$)/,
   /(^|[\s;&|]|\/s?bin\/)halt(\s|$)/,
   /(^|[\s;&|]|\/s?bin\/)poweroff(\s|$)/,
-  /(^|[\s;&|]|\/s?bin\/)systemctl\s+(restart|stop|reload|start|enable|disable|mask)/,
+  program('systemctl', '(restart|stop|reload|start|enable|disable|mask)'),
   /(^|[\s;&|]|\/s?bin\/)service\s+\S+\s+(restart|stop|reload|start)/,
-  /(^|[\s;&|]|\/s?bin\/)docker\s+(rm|stop|restart|kill|prune|system)/,
-  /(^|[\s;&|]|\/s?bin\/)apt(-get)?\s+(install|remove|purge|upgrade|update)/,
-  /(^|[\s;&|]|\/s?bin\/)yum\s+(install|remove|update|upgrade)/,
-  /(^|[\s;&|]|\/s?bin\/)dnf\s+(install|remove|update|upgrade)/,
-  /(^|[\s;&|]|\/s?bin\/)pip\s+(install|uninstall)/,
-  /(^|[\s;&|]|\/s?bin\/)npm\s+(install|uninstall|publish)/,
-  /(^|[\s;&|]|\/s?bin\/)git\s+(reset\s+--hard|push\s+(?!\s)(?:(?![\s;&|]git\s+push\s).)*?--force|clean\s+-fd?)/,
-  />\s*\/(?!dev\/null|dev\/stdout|dev\/stderr|tmp)/, // redirect to non-tmp/non-devnull file
+  // `docker container stop x` is `docker stop x`, and `docker compose down` stops them all (GHSA-fvqx-3723-q9wg).
+  program('docker', '(rm|stop|restart|kill|prune|system)'),
+  program('docker', `${DOCKER_OBJECTS}\\s+(?:rm|remove|stop|restart|kill|prune|pause|unpause|leave|disable)`),
+  program('docker', `compose${OPTIONS}\\s+${COMPOSE_STOPS}`),
+  program('docker-compose', COMPOSE_STOPS),
+  program('apt(-get)?', '(install|remove|purge|upgrade|update)'),
+  program('yum', '(install|remove|update|upgrade)'),
+  program('dnf', '(install|remove|update|upgrade)'),
+  program('pip3?', '(install|uninstall)'),
+  program('npm', '(install|uninstall|publish)'),
+  // `git reset --hard`, `git push --force` (or -f) and `git clean` with its force option, in any order of the
+  // options (`clean -df`, `clean -d -f`, `clean --force`).
+  program('git', String.raw`(reset(?:\s+[^\s;&|<>]+){0,6}?\s+--hard|push\s+(?!\s)(?:(?![\s;&|]git\s+push\s).)*?(?:--force|(?<=\s)-[A-Za-z]*f[A-Za-z]*(?=\s|$))|clean(?:\s+-[^\s;&|<>]*)*?\s+-{1,2}[A-Za-z-]*f[A-Za-z-]*(?=[\s;&|]|$))`),
+  // `>|` overrides noclobber and `>&file` writes both streams to a file: `>` and a `|` or `&` before the path.
+  />[|&]?\s*\/(?!dev\/null|dev\/stdout|dev\/stderr|tmp)/, // redirect to non-tmp/non-devnull file
   />>\s*\/(?!dev\/null|tmp)/,                          // append-redirect to non-tmp file
   /\|\s*sh(\s|$)/,
   /\|\s*bash(\s|$)/,

@@ -73,6 +73,18 @@ variable read as unset and as holding blanks, with `${x:-word}` read as its word
 with brace expansions carried out, and, for the name of the command, without its
 directory (`/usr/bin/rm`). `ALLOW_PATTERNS` are still matched on the text as typed.
 
+Since 4.4.13 the reading also follows what the line itself sets
+([GHSA-fvqx-3723-q9wg](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-fvqx-3723-q9wg)). A
+parameter given a plain word by `NAME=word`, `export`, `declare`, `for NAME in words` or `set -- words` is read as that
+word wherever the line uses it: `v=clean; git $v -fd` is `git clean -fd`. A parameter filled by `read`, `getopts`,
+`mapfile`, a substitution (`v=$(…)`), a glob, or the arguments of a function defined on the line holds a word nobody can
+know: `readonly` and `restricted` refuse it where it stands as the command, as what a launcher starts (`env $v`), as the
+script of `sh -c` or `eval`, or as the first word after `git`, `docker`, `systemctl`, `service`, `apt`, `yum`, `dnf`,
+`pip` or `npm` (`git $v`). Elsewhere it is fine: `for f in *.log; do tail -n 1 "$f"; done` and
+`while read l; do echo "$l"; done` run. The script of `sh -c`, `bash -c` and `eval` is read as a line of its own, to a depth
+of four, and the options between a program and its verb (`git -C dir reset --hard`, `apt-get -y install`,
+`docker -H host stop`) are read.
+
 `restricted` mode refuses what a line can use to spell a name on purpose, because
 no reading can follow it: `$_` (the last argument of the command before it:
 `echo m; r$_`), `${x:-word}`, and brace expansions (`{r,}m`, `{1..3}`; `sh` does
@@ -380,8 +392,9 @@ never code), `ssh_backup_list`, `ssh_session_start`,
   allowed interpreter (`^python`, `^bash`, `^sh`) allows everything.
 - **A deny pattern cannot follow what only the remote machine knows.** A glob
   (`find -exec /bin/r? {} +` runs `rm`), the value of a variable the line does not
-  set, and the text an interpreter runs (`sh -c`, `python -c`, `awk 'BEGIN{system(…)}'`)
-  are out of its reach. So is anything an allowed command can start: `find -exec`,
+  set (`git $RESET --hard` with `RESET` set on the server), and the text an interpreter
+  runs (`python -c`, `awk 'BEGIN{system(…)}'`; the script of `sh -c` and `eval` is read
+  since 4.4.13) are out of its reach. So is anything an allowed command can start: `find -exec`,
   `xargs`, `env`, `nice`, `timeout`, `sed`, `awk`, `tar`, `git`, `make`, an editor.
   **If an allow pattern admits one of them, a deny pattern is a guard rail, not a
   boundary:** allow it only with the arguments you mean (`^find [^ ]+ -name [^ ]+$`),

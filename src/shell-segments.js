@@ -365,6 +365,8 @@ export function splitShellCommand(command, depth = 0) {
 const BRACE_GROUP = /^(?:\{[^{}\s,]*(?:,[^{}\s,]*)+\}|\{(?:[^{}\s,.]|\.(?!\.))*\.\.[^{}\s,]*\})/;
 /** A word before the command: `NAME=value`, or a redirection. */
 const ASSIGNMENT_OR_REDIRECTION = /^(?:[A-Za-z_][A-Za-z0-9_]*=|\d*[<>]|&>)/;
+/** A word that gives a name a value: `NAME=value`, `NAME+=value`. */
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
 const NAME_EXPANSION = /^\$([A-Za-z_][A-Za-z0-9_]*)/;
 /**
  * Reserved words and zsh's precommand modifiers: the word after one of them is a
@@ -673,9 +675,65 @@ function withoutDirectory(text) {
 const OPERATOR_ALONE = /^(?:\d*|&|\{[A-Za-z_]\w*\})(?:>>|>\||<>|>|<)$/;
 /** A word that is one quoted string with nothing the shell would act on inside it. */
 const QUOTED_STRING = /^(?:'[^']*'|"[^"$`\\]*")$/;
+/**
+ * The programs that start another one, and how to find it among their words. `values` are the option letters that
+ * take the next word as their value (`sudo -u root rm`), `strings` those whose value is a command line of its own
+ * (`env -S "rm -rf x"`), `duration` a number the program waits for (`timeout 5 rm`), `skip` a word it takes before the
+ * command (`flock lockfile rm`), `lookup` the option letters with which it only looks a program up (`command -v su`).
+ * `-exec` and the like are `find`'s.
+ * @type {Map<string, {values?: string, strings?: string, duration?: boolean, skip?: number, lookup?: string}>}
+ */
+const LAUNCHER_OPTIONS = new Map([
+  ['-exec', {}], ['-execdir', {}], ['-ok', {}], ['-okdir', {}], ['xargs', { values: 'InPsEdaL' }], ['env', { values: 'uC', strings: 'S' }],
+  ['nice', { values: 'n' }], ['nohup', {}], ['time', { values: 'of' }], ['timeout', { values: 'ks', duration: true }],
+  ['exec', {}], ['command', { lookup: 'vV' }], ['builtin', {}], ['setsid', {}], ['stdbuf', { values: 'ioe' }], ['ionice', { values: 'cnp' }],
+  ['watch', { values: 'n' }], ['parallel', {}], ['flock', { values: 'wE', skip: 1 }], ['doas', { values: 'ugCprtThUa' }],
+  ['sudo', { values: 'ugCprtThUa' }], ['runuser', { values: 'ugGs', strings: 'c' }]
+]);
 /** What a word that starts another command follows: `find -exec "rm"`, `xargs "rm"`, `env "rm"`. */
-const LAUNCHERS = new Set(['-exec', '-execdir', '-ok', '-okdir', 'xargs', 'env', 'nice', 'nohup', 'time', 'timeout',
-  'exec', 'command', 'builtin', 'setsid', 'stdbuf', 'ionice', 'watch', 'parallel', 'flock', 'doas', 'sudo']);
+const LAUNCHERS = new Set(LAUNCHER_OPTIONS.keys());
+
+/**
+ * The name of a program as the word is typed: without quotes or backslashes, and without its folder
+ * (`/usr/bin/env` is `env`).
+ * @param {string} word
+ */
+const nameOf = word => word.replace(/['"\\]/g, '').replace(/^.*\//, '');
+
+/**
+ * Which words of a simple command are the command a launcher starts: the first word after it that is no option,
+ * no value of an option and no assignment, whether it is quoted or not. `env -u X "rm"`, `/usr/bin/env -- "rm"`,
+ * `timeout -s KILL 5 "rm"` and `sudo -u root -- "rm"` all start `rm`.
+ * @param {string[]} texts - The words of the command, as typed
+ * @returns {boolean[]}
+ */
+function launchedWords(texts) {
+  const launched = texts.map(() => false);
+  texts.forEach((text, at) => {
+    const spec = LAUNCHER_OPTIONS.get(nameOf(text));
+    if (!spec) return;
+    let skip = spec.skip ?? 0;
+    for (let j = at + 1; j < texts.length; j++) {
+      const word = texts[j];
+      if (word === '--') continue;
+      if (spec.lookup && new RegExp(`^-[A-Za-z]*[${spec.lookup}]`).test(word)) break;
+      const short = /^-([A-Za-z])$/.exec(word);
+      if (short && spec.strings?.includes(short[1])) {
+        if (j + 1 < texts.length) launched[j + 1] = true;
+        j++;
+        continue;
+      }
+      if (short && spec.values?.includes(short[1])) { j++; continue; }
+      if (word.startsWith('-') && word.length > 1) continue;
+      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue;
+      if (spec.duration && /^\d+(?:\.\d+)?[smhd]?$/.test(word)) continue;
+      if (skip-- > 0) continue;
+      launched[j] = true;
+      break;
+    }
+  });
+  return launched;
+}
 
 /**
  * The words of a simple command, each with the blanks after it: split at a space or a tab that is not
@@ -819,10 +877,15 @@ function collection() {
   return {
     texts,
     full: () => size > READ_LIMIT,
-    /** A command, and the same with the directory of its name left out. */
+    /** A command, the same with the directory of its name left out, and from where it starts after `do`, `then` or `{`. */
     command: text => {
       add(text);
       add(withoutDirectory(text) ?? '');
+      const started = text.replace(IN_FRONT_OF_A_COMMAND, '');
+      if (started !== text) {
+        add(started);
+        add(withoutDirectory(started) ?? '');
+      }
     },
     add
   };
@@ -837,8 +900,16 @@ function collection() {
  */
 function addAnchored(anchored, text) {
   for (const part of text.split(FIND_RUNS)) {
-    anchored.command(part);
-    anchored.command(part.replace(WRAPPERS, ''));
+    // The text, the same without the folder of its first word, and what is left once the launchers and the
+    // groups in front of the command are taken off: `/usr/bin/env -i /bin/rm x` is `rm x`.
+    let current = part;
+    for (let round = 0; round < 6; round++) {
+      anchored.command(current);
+      const stripped = current.replace(WRAPPERS, '');
+      const bare = stripped !== current ? stripped : withoutDirectory(current) ?? current;
+      if (bare === current) break;
+      current = bare;
+    }
   }
 }
 
@@ -865,6 +936,216 @@ function braceForms(text) {
  */
 const tooLongToExpand = (word, reading) => reading.braces && word.length > BRACED_COMMAND;
 
+// ── Parameters the line gives a value ─────────────────────────────────────────────
+//
+// `v=clean; git $v -fd`, `for v in clean; do git $v -fd; done` and `set -- clean; git $1 -fd` all run
+// `git clean -fd`, and a deny pattern tested on `git  -fd` never sees it (GHSA-fvqx-3723-q9wg). A parameter
+// the line gives a plain word is read as that word, in every place the line uses it. One it fills from input
+// (`read v`), from a substitution (`v=$(…)`) or from a glob holds a word the reader cannot know: it is refused
+// where it stands as the command or as the word that tells a program what to do (`git $v`, `docker $v`, `env $v`).
+// A parameter the line does not set stays what it was: read as unset, and as holding blanks.
+
+/** Programs whose first words after their options are what they are asked to do, and how many of them are read. */
+const VERB_TAKERS = new Map([
+  ...['git', 'systemctl', 'docker', 'docker-compose', 'apt', 'apt-get', 'yum', 'dnf', 'pip', 'pip3', 'npm'].map(name => /** @type {[string, number]} */ ([name, 1])),
+  /** @type {[string, number]} */ (['service', 2])
+]);
+const PARAMETER_AT = /\$(?:\{([A-Za-z_][A-Za-z0-9_]*|[1-9][0-9]*|[@*])\}|([A-Za-z_][A-Za-z0-9_]*)|([1-9@*]))/y;
+const FILLED_FROM_ELSEWHERE = 'a parameter that the line fills from input, a substitution or a glob, used as the command or as the word that says what a program does';
+/** The words that start a command, and the groups and reserved words in front of it. */
+const IN_FRONT_OF_A_COMMAND = /^(?:(?:then|do|else|elif|if|while|until|coproc|noglob|nocorrect)[ \t]+|[({!][ \t]*)+/;
+/** Combinations of values, and texts in all, that are read before the rest of the line is left unread. */
+const VALUE_COMBINATIONS = 64;
+const VALUE_TEXTS = 512;
+
+/** The head of a function definition: `f()`, `f ()`, `function f`, `function f()`. */
+const FUNCTION_HEAD = /^(?:function[ \t]+[A-Za-z_][\w.-]*(?:[ \t]*\([ \t]*\))?|[A-Za-z_][\w.-]*[ \t]*\([ \t]*\))[ \t]*/;
+
+/**
+ * The words of a simple command, without the reserved words, groups and function heads that stand in front of it.
+ * @param {string} segment
+ */
+const wordsOfCommand = segment => splitWords(segment.replace(FUNCTION_HEAD, '').replace(IN_FRONT_OF_A_COMMAND, '')).map(word => word.text);
+
+/**
+ * The word a text stands for, when it is plain: no expansion, no glob, no brace, nothing that makes two commands.
+ * @param {string} word
+ * @returns {string|null}
+ */
+function plainValue(word) {
+  const outside = word.replace(/'[^']*'/g, '');
+  if (/[$`]/.test(outside) || /[*?[{}~]/.test(outside.replace(/"[^"]*"/g, ''))) return null;
+  const reading = readOne(word);
+  if (reading.unreadable || reading.guessed) return null;
+  return /[;&|<>()\n]/.test(reading.read.unquoted) ? null : reading.read.unquoted;
+}
+
+/**
+ * Where the line gives a name a value: assignments, `for`, `set --`, `read` and the like.
+ * @param {string[]} segments
+ */
+function parametersOf(segments) {
+  /** @type {Map<string, Set<string>>} */
+  const values = new Map();
+  const dynamic = new Set();
+  /** @type {(string|null)[][]} */
+  const lists = [];
+  /** @type {(name: string, word: string) => void} */
+  const give = (name, word) => {
+    const plain = plainValue(word);
+    if (plain === null) dynamic.add(name);
+    else (values.get(name) ?? values.set(name, new Set()).get(name))?.add(plain);
+  };
+  const names = words => words.filter(word => /^[A-Za-z_][A-Za-z0-9_]*$/.test(word));
+  for (const segment of segments) {
+    // What a function is called with is not followed: inside it, `$1`, `$@` and the like can be any word.
+    if (FUNCTION_HEAD.test(segment.trim())) lists.push([null]);
+    const words = wordsOfCommand(segment);
+    let at = 0;
+    while (at < words.length && ASSIGNMENT.test(words[at])) {
+      const equals = words[at].indexOf('=');
+      give(words[at].slice(0, equals).replace(/\+$/, ''), words[at].slice(equals + 1));
+      at++;
+    }
+    const rest = words.slice(at + 1);
+    const builtin = nameOf(words[at] ?? '');
+    if (builtin === 'for' || builtin === 'select') {
+      const loop = rest[0];
+      if (!loop || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(loop)) continue;
+      if (builtin === 'select' || rest[1] !== 'in') dynamic.add(loop);
+      else for (const word of rest.slice(2)) give(loop, word);
+    } else if (builtin === 'set') {
+      const list = rest[0] === '--' ? rest.slice(1) : rest[0] && !/^[-+]/.test(rest[0]) ? rest : null;
+      if (list) lists.push(list.map(plainValue));
+    } else if (builtin === 'read' || builtin === 'mapfile' || builtin === 'readarray') {
+      const found = [];
+      for (let j = 0; j < rest.length; j++) {
+        if (!/^-[A-Za-z]+$/.test(rest[j])) { found.push(rest[j]); continue; }
+        if (/[pudnNtiOsCc]$/.test(rest[j])) j++;
+        else if (/a$/.test(rest[j])) { found.push(rest[j + 1] ?? ''); j++; }
+      }
+      const filled = names(found);
+      for (const name of filled.length ? filled : [builtin === 'read' ? 'REPLY' : 'MAPFILE']) dynamic.add(name);
+    } else if (builtin === 'getopts') {
+      for (const name of names([rest[1] ?? '', 'OPTARG', 'OPTIND'])) dynamic.add(name);
+    } else if (['export', 'local', 'declare', 'typeset', 'readonly'].includes(builtin)) {
+      for (const word of rest) {
+        if (word.startsWith('-') || !ASSIGNMENT.test(word)) continue;
+        const equals = word.indexOf('=');
+        give(word.slice(0, equals).replace(/\+$/, ''), word.slice(equals + 1));
+      }
+    }
+  }
+  return { values, dynamic, lists };
+}
+
+/**
+ * Each use of a parameter in a text, left out where single quotes hide it.
+ * @param {string} text
+ * @returns {{start: number, end: number, name: string}[]}
+ */
+function parameterUses(text) {
+  const found = [];
+  let single = false;
+  let double = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '\\' && !single) { i++; continue; }
+    if (ch === '\'' && !double) { single = !single; continue; }
+    if (ch === '"' && !single) { double = !double; continue; }
+    if (ch !== '$' || single) continue;
+    PARAMETER_AT.lastIndex = i;
+    const use = PARAMETER_AT.exec(text);
+    if (use) found.push({ start: i, end: i + use[0].length, name: use[1] ?? use[2] ?? use[3] });
+  }
+  return found;
+}
+
+/**
+ * The line again for every plain value its parameters can hold: `git $v -fd` with `v=clean` is `git clean -fd`.
+ * @param {string[]} segments
+ * @param {ReturnType<typeof parametersOf>} parameters
+ * @returns {{texts: string[], overflow: boolean}}
+ */
+function withValues(segments, parameters) {
+  /** @param {string} name */
+  const valuesOf = name => {
+    if (/^[1-9][0-9]*$/.test(name)) {
+      const found = parameters.lists.map(list => list[Number(name) - 1]);
+      return [...new Set(found.map(value => (value === undefined ? '' : value)).filter(value => value !== null))];
+    }
+    if (name === '@' || name === '*') return [...new Set(parameters.lists.filter(list => !list.includes(null)).map(list => list.join(' ')))];
+    return [...(parameters.values.get(name) ?? [])];
+  };
+  const texts = new Set();
+  let overflow = false;
+  if (!parameters.values.size && !parameters.lists.length) return { texts: [], overflow };
+  for (const segment of segments) {
+    const uses = parameterUses(segment);
+    const names = [...new Set(uses.map(use => use.name))].filter(name => valuesOf(name).length);
+    if (!names.length) continue;
+    /** @type {Map<string, string>[]} */
+    let combinations = [new Map()];
+    for (const name of names) {
+      combinations = combinations.flatMap(known => valuesOf(name).map(value => new Map(known).set(name, value)));
+      if (combinations.length > VALUE_COMBINATIONS) { overflow = true; combinations = combinations.slice(0, VALUE_COMBINATIONS); }
+    }
+    for (const known of combinations) {
+      let text = '';
+      let from = 0;
+      for (const use of uses) {
+        if (!known.has(use.name)) continue;
+        text += segment.slice(from, use.start) + known.get(use.name);
+        from = use.end;
+      }
+      texts.add(text + segment.slice(from));
+    }
+    if (texts.size > VALUE_TEXTS) { overflow = true; break; }
+  }
+  return { texts: [...texts], overflow };
+}
+
+/**
+ * A parameter the line fills with a word the reader cannot know, standing where it decides what runs: as the command,
+ * as what a launcher starts, or as the first word a program such as `git` or `docker` is asked to do.
+ * @param {string[]} segments
+ * @param {ReturnType<typeof parametersOf>} parameters
+ * @returns {string|null}
+ */
+function filledFromElsewhere(segments, parameters) {
+  const unknownAt = position => parameters.lists.some(list => list[position] === null);
+  /** @param {string} name */
+  const isUnknown = name => parameters.dynamic.has(name)
+    || (/^[1-9][0-9]*$/.test(name) && unknownAt(Number(name) - 1))
+    || ((name === '@' || name === '*') && parameters.lists.some(list => list.includes(null)));
+  if (!parameters.dynamic.size && !parameters.lists.some(list => list.includes(null))) return null;
+  /** @param {string} word */
+  const refersToOne = word => parameterUses(word).some(use => isUnknown(use.name));
+  for (const segment of segments) {
+    const words = wordsOfCommand(segment);
+    let at = 0;
+    while (at < words.length) {
+      if (OPERATOR_ALONE.test(words[at])) at += 2;
+      else if (ASSIGNMENT_OR_REDIRECTION.test(words[at])) at++;
+      else break;
+    }
+    if (at >= words.length) continue;
+    if (refersToOne(words[at])) return FILLED_FROM_ELSEWHERE;
+    if (scriptWordsOf(words).some(script => script.some(refersToOne))) return FILLED_FROM_ELSEWHERE;
+    const launched = launchedWords(words);
+    let verbs = VERB_TAKERS.get(nameOf(words[at])) ?? 0;
+    for (let j = at + 1; j < words.length; j++) {
+      if (launched[j] && refersToOne(words[j])) return FILLED_FROM_ELSEWHERE;
+      // A short option is followed by its value (`git -C dir`), which is not what the program is asked to do.
+      if (verbs > 0 && !words[j].startsWith('-') && !/^-[A-Za-z]$/.test(words[j - 1] ?? '')) {
+        verbs--;
+        if (refersToOne(words[j])) return FILLED_FROM_ELSEWHERE;
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Every reading of each command, for patterns that name a command to refuse:
  * the text as typed first, then what the shell makes of it (see above).
@@ -885,7 +1166,11 @@ export function readSegments(segments) {
   let unreadable = null;
   /** @type {string|null} */
   let guessed = null;
-  for (const segment of segments.flatMap(each => [each, withoutRedirections(each) ?? ''])) {
+  const parameters = parametersOf(segments);
+  const valued = withValues(segments, parameters);
+  overflow ||= valued.overflow;
+  unreadable ||= filledFromElsewhere(segments, parameters);
+  for (const segment of [...segments, ...valued.texts].flatMap(each => [each, withoutRedirections(each) ?? ''])) {
     if (!segment) continue;
     found.add(segment);
     const words = splitWords(segment);
@@ -903,10 +1188,11 @@ export function readSegments(segments) {
     // nothing, such as `$u` in `$u "rm" x`), after a launcher, and after a word that
     // holds `(`, `)`, `{` or `}` (`case a in a) "rm" x`).
     let commandSeen = false;
+    const launched = launchedWords(words.map(word => word.text));
     const kept = words.map((word, index) => {
       const before = words[index - 1]?.text ?? '';
       // What a redirection names is read without its quotes: `> "/etc/passwd"` writes it.
-      const keep = commandSeen && !LAUNCHERS.has(before) && !OPERATOR_ALONE.test(before) && QUOTED_STRING.test(word.text);
+      const keep = commandSeen && !launched[index] && !LAUNCHERS.has(nameOf(before)) && !OPERATOR_ALONE.test(before) && QUOTED_STRING.test(word.text);
       if (!ASSIGNMENT_OR_REDIRECTION.test(word.text) && !BEFORE_A_COMMAND.has(word.text) && readings[index].read.bare.trim()) {
         commandSeen = true;
       }
@@ -915,17 +1201,33 @@ export function readSegments(segments) {
     });
     const joins = new Set();
     const unkept = new Set();
-    for (const side of /** @type {const} */ (['read', 'opened'])) {
-      for (const kind of READINGS) {
-        joins.add(words.map((word, index) => (kept[index] ? word.text : readings[index][side][kind]) + word.gap).join(''));
-        if (kept.includes(true)) unkept.add(words.map((word, index) => readings[index][side][kind] + word.gap).join(''));
+    // `x="a b" git clean`: the blank in the value of an assignment would split the reading, so that none
+    // of them starts at `git`. The command is also read without the assignments that stand before it.
+    let assignments = 0;
+    while (assignments < words.length && ASSIGNMENT.test(words[assignments].text)) assignments++;
+    for (const from of assignments ? [0, assignments] : [0]) {
+      for (const side of /** @type {const} */ (['read', 'opened'])) {
+        for (const kind of READINGS) {
+          const join = (typed) => words.map((word, index) => (index < from ? '' : (typed && kept[index] ? word.text : readings[index][side][kind]) + word.gap)).join('');
+          joins.add(join(true));
+          if (kept.includes(true)) unkept.add(join(false));
+        }
       }
     }
     for (const join of joins) {
-      for (const variant of braceForms(join)) found.command(variant.trim());
+      for (const variant of braceForms(join)) {
+        found.command(variant.trim());
+        // A redirection that only shows once the lines are joined and the quotes are gone: `2>\<newline> /dev/null`.
+        const bare = withoutRedirections(variant.trim());
+        if (bare) found.command(bare);
+      }
     }
     for (const join of unkept) {
-      for (const variant of braceForms(join)) addAnchored(anchored, variant.trim());
+      for (const variant of braceForms(join)) {
+        addAnchored(anchored, variant.trim());
+        const bare = withoutRedirections(variant.trim());
+        if (bare) addAnchored(anchored, bare);
+      }
     }
   }
   return {
@@ -1058,7 +1360,11 @@ function holdArguments(line) {
   const typed = /[]/.test(line);
   const text = typed ? line : line.replace(QUOTED_WORD, (quoted, at) => {
     const before = /([^ \t;&|()`]+)[ \t]+$/.exec(line.slice(Math.max(0, at - 64), at))?.[1];
-    if (!before || LAUNCHERS.has(before) || BEFORE_A_COMMAND.has(before) || ASSIGNMENT_OR_REDIRECTION.test(before)) return quoted;
+    if (!before || LAUNCHERS.has(nameOf(before)) || BEFORE_A_COMMAND.has(before) || ASSIGNMENT_OR_REDIRECTION.test(before)) return quoted;
+    // The words of the command up to this one: after a launcher and its options, it is the command it starts.
+    const earlier = line.slice(Math.max(0, at - 256), at).split(/[;&|()`\n]/).pop() ?? '';
+    const texts = [...splitWords(earlier).map(word => word.text).filter(Boolean), quoted];
+    if (launchedWords(texts)[texts.length - 1]) return quoted;
     return `${held.push(quoted) - 1}`;
   });
   return { text, restore: join => (held.length ? join.replace(HELD, (found, n) => held[n] ?? found) : join), holds: held.length > 0 };
@@ -1135,30 +1441,74 @@ function wordByWord(command) {
   };
 }
 
+/** Shells whose `-c` option takes a script, and how deep the scripts inside scripts are read. */
+const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'ash', 'fish']);
+const SCRIPT_DEPTH = 4;
+
+/**
+ * The words that make up each script a command hands to a shell: the word after `-c` of `sh`, `bash`…, and what
+ * `eval` is given.
+ * @param {string[]} words - The words of a simple command
+ * @returns {string[][]}
+ */
+function scriptWordsOf(words) {
+  /** @type {string[][]} */
+  const found = [];
+  words.forEach((word, at) => {
+    const name = nameOf(word);
+    if (name === 'eval') {
+      found.push(words.slice(at + 1));
+    } else if (SHELLS.has(name)) {
+      for (let j = at + 1; j < words.length; j++) {
+        if (/^[-+][oO]$/.test(words[j])) { j++; continue; }
+        if (/^-[A-Za-z]*c[A-Za-z]*$/.test(words[j])) {
+          if (words[j + 1] !== undefined) found.push([words[j + 1]]);
+          break;
+        }
+        if (!/^[-+]/.test(words[j])) break;
+      }
+    }
+  });
+  return found;
+}
+
+/**
+ * The scripts a command line hands to a shell, read without their quotes. `sh -c 'r""m -rf x'` runs `rm -rf x`, and
+ * a pattern looking at the text as typed does not see it (GHSA-fvqx-3723-q9wg).
+ * @param {string[]} segments
+ * @returns {string[]}
+ */
+const scriptsOf = segments => segments.flatMap(segment => scriptWordsOf(wordsOfCommand(segment))
+  .map(words => words.map(word => readOne(word).read.unquoted).join(' ')));
+
 /**
  * What the patterns naming a command to refuse, or to ask about, are tested on:
  * the line as typed, each command in it as the shell reads it, and the
  * word-by-word reading when the line may be misread.
  *
  * @param {string} command
+ * @param {number} [depth] - How many scripts (`sh -c`, `eval`) the line is already inside
  * @returns {{finds: (pattern: RegExp) => boolean, unreadable: string|null, guessed: string|null, overflow: boolean}}
  *   `finds`: whether a pattern, without the `g` or `y` flag, matches one of the
  *   readings; the others as in `readSegments`
  */
-export function commandReadings(command) {
+export function commandReadings(command, depth = 0) {
   const { segments, substitutions, problem, tooDeep } = splitShellCommand(command);
   const main = readSegments([...segments, ...substitutions]);
   const misleading = MAY_MISLEAD.some(re => re.test(command))
     || (SUBSTITUTION.test(command) && HIDES_THE_END.test(command))
     || Boolean(problem?.startsWith('an unterminated'));
   const other = misleading ? wordByWord(command) : { texts: [], anchored: [], overflow: false, unreadable: null };
+  // A script handed to `sh -c` or `eval` is a line of its own, read the same way.
+  const scripts = scriptsOf([...segments, ...substitutions]);
+  const inner = depth < SCRIPT_DEPTH ? scripts.map(script => commandReadings(script, depth + 1)) : [];
   const texts = [...new Set([command, ...main.texts, ...other.texts])];
   const anchored = [...new Set([...main.anchored, ...other.anchored])];
-  const overflow = tooDeep || main.overflow || other.overflow;
+  const overflow = tooDeep || main.overflow || other.overflow || (depth >= SCRIPT_DEPTH && scripts.length > 0) || inner.some(each => each.overflow);
   return {
-    finds: pattern => texts.some(text => pattern.test(text)) || anchored.some(text => pattern.exec(text)?.index === 0),
-    unreadable: main.unreadable ?? other.unreadable ?? (tooDeep ? TOO_DEEP : overflow ? TOO_MUCH : null),
-    guessed: main.guessed,
+    finds: pattern => texts.some(text => pattern.test(text)) || anchored.some(text => pattern.exec(text)?.index === 0) || inner.some(each => each.finds(pattern)),
+    unreadable: main.unreadable ?? other.unreadable ?? inner.find(each => each.unreadable)?.unreadable ?? (tooDeep ? TOO_DEEP : overflow ? TOO_MUCH : null),
+    guessed: main.guessed ?? inner.find(each => each.guessed)?.guessed ?? null,
     overflow
   };
 }

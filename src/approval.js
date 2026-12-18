@@ -73,6 +73,9 @@ export const MAX_SOCKET_PATH = 104;
 // through without reading, which is worse than no prompt at all.
 const DESTRUCTIVE_COMMAND_PATTERNS = [
   /\brm\s+(-[a-zA-Z]*\s+)*-?[a-zA-Z]*[rf]/,
+  // The long options, and the shorter forms GNU rm accepts of them (`--rec`, `--f`): `rm --recursive --force x`.
+  // Stops where `rm` comes again, so that a long line repeating it is read in linear time.
+  /\brm\s+(?:(?!\brm\s)\S+\s+)*--(?:r|f|no-p)[a-z-]*(?=[\s=]|$)/,
   // Written so that each stops where the same name comes again: `.*` would take
   // quadratic time on a long line that repeats it.
   /\bdd\s+(?!\s)(?:(?!\bdd\s).)*?\bof=/,
