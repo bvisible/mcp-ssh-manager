@@ -219,6 +219,20 @@ for (const [label, line] of Object.entries(longLines)) {
 }
 ok('a long line is read in time');
 
+// A launcher is followed for a bounded number of words, so that thousands of option-like words are read once and
+// not once for each launcher among them (a line of 60 kB took 3 s a check in 4.4.13). A line that goes past the
+// limit is refused rather than taken for one without a command, and a command behind many options is still found.
+const manyOptions = `echo ${'-exec '.repeat(20000)}`;
+const startedOptions = Date.now();
+assert.equal(readonly(manyOptions), false);
+assert.equal(restricted(manyOptions), false);
+assert.equal(asks(manyOptions), true);
+assert.ok(Date.now() - startedOptions < 3000, `a line of 20000 launchers took ${Date.now() - startedOptions} ms`);
+const behindOptions = `env ${'-i '.repeat(100)}rm -rf target`;
+assert.equal(readonly(behindOptions), false);
+assert.equal(asks(behindOptions), true);
+ok('a launcher followed by thousands of options is read in time and refused; a command behind a hundred is still found');
+
 if (failures.length) {
   console.log(`\n${failures.length} checks failed:\n  ${failures.join('\n  ')}`);
   process.exit(1);

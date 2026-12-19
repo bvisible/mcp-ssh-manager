@@ -698,6 +698,8 @@ const LAUNCHER_OPTIONS = new Map([
   ['watch', { values: 'n' }], ['parallel', {}], ['flock', { values: 'wE', skip: 1 }], ['doas', { values: 'ugCprtThUa' }],
   ['sudo', { values: 'ugCprtThUa' }], ['runuser', { values: 'ugGs', strings: 'c' }]
 ]);
+/** How many words after a launcher are searched for the command it starts. */
+const LAUNCHER_SCAN = 512;
 /** What a word that starts another command follows: `find -exec "rm"`, `xargs "rm"`, `env "rm"`. */
 const LAUNCHERS = new Set(LAUNCHER_OPTIONS.keys());
 
@@ -712,16 +714,21 @@ const nameOf = word => word.replace(/['"\\]/g, '').replace(/^.*\//, '');
  * Which words of a simple command are the command a launcher starts: the first word after it that is no option,
  * no value of an option and no assignment, whether it is quoted or not. `env -u X "rm"`, `/usr/bin/env -- "rm"`,
  * `timeout -s KILL 5 "rm"` and `sudo -u root -- "rm"` all start `rm`.
+ * A launcher is followed for at most `LAUNCHER_SCAN` words: a command is never that far behind its options, and
+ * a line of thousands of option-like words would otherwise be read once for each launcher in it. When the limit is
+ * reached the line is flagged, so that the caller does not take the command for one it did not find.
  * @param {string[]} texts - The words of the command, as typed
- * @returns {boolean[]}
+ * @returns {boolean[] & {overflow: boolean}}
  */
 function launchedWords(texts) {
   const launched = texts.map(() => false);
+  let overflow = false;
   texts.forEach((text, at) => {
     const spec = LAUNCHER_OPTIONS.get(nameOf(text));
     if (!spec) return;
     let skip = spec.skip ?? 0;
     for (let j = at + 1; j < texts.length; j++) {
+      if (j - at > LAUNCHER_SCAN) { overflow = true; break; }
       const word = texts[j];
       if (word === '--') continue;
       if (spec.lookup && new RegExp(`^-[A-Za-z]*[${spec.lookup}]`).test(word)) break;
@@ -740,7 +747,7 @@ function launchedWords(texts) {
       break;
     }
   });
-  return launched;
+  return Object.assign(launched, { overflow });
 }
 
 /**
@@ -1197,6 +1204,7 @@ export function readSegments(segments) {
     // holds `(`, `)`, `{` or `}` (`case a in a) "rm" x`).
     let commandSeen = false;
     const launched = launchedWords(words.map(word => word.text));
+    overflow ||= launched.overflow;
     const kept = words.map((word, index) => {
       const before = words[index - 1]?.text ?? '';
       // What a redirection names is read without its quotes: `> "/etc/passwd"` writes it.

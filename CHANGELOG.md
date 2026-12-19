@@ -43,6 +43,11 @@ to a relative name (`> out.txt`), to `~/…`, to a path with `..`, or to `/tmp/$
   `[[ "$a" > "$b" ]]` and `echo $((3>2))` are now refused in `readonly` too.
 - **`SECURITY.md` lists `security@neoservice.ai`** as the address for reports by e-mail. A reporter's mail to the address
   it listed before came back as undeliverable.
+- **A launcher is followed for at most 512 words.** `env`, `xargs`, `find -exec` and the like were searched, word by word,
+  for the command they start, once for each launcher on the line: a line of 60 kB made of `-exec` took 3 s a check
+  (20 000 words), and the time grew with the square of the length. It is now linear (20 000 words in 0.2 s). A line with
+  more than 512 words between a launcher and its command is refused in `readonly` and `restricted`, and asked about in
+  `destructive` approval, as any line that cannot be read to the end already was.
 - **What stays out of reach, as before:** a symbolic link already present below `/tmp`, and a file written without a
   redirection (`cp`, `touch`, `sed -i`, `install`, `ln`), which the list of `readonly` has never named.
 - `tests/test-policy-redirects.js` runs each line in a real shell, in a folder of its own, and checks that
