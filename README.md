@@ -25,7 +25,7 @@
 [![Desktop app downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fbvisible%2Fmcp-ssh-manager%2Fstats%2Fdesktop.json&style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/latest)
 [![GitHub stars](https://img.shields.io/github/stars/bvisible/mcp-ssh-manager?style=flat-square&color=c04500)](https://github.com/bvisible/mcp-ssh-manager/stargazers)
 [![MCP Toplist](https://mcptoplist.com/badge/io.github.bvisible%2Fmcp-ssh-manager.svg)](https://mcptoplist.com/server/io.github.bvisible%2Fmcp-ssh-manager)
-[![Version](https://img.shields.io/badge/release-4.4.13-c04500?style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.13)
+[![Version](https://img.shields.io/badge/release-4.4.14-c04500?style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.14)
 [![Claude Code](https://img.shields.io/badge/Claude_Code-Compatible-5A67D8?style=flat-square&logo=anthropic)](https://claude.ai/code)
 [![OpenAI Codex](https://img.shields.io/badge/OpenAI_Codex-Compatible-00A67E?style=flat-square&logo=openai)](https://openai.com/codex)
 [![MCP](https://img.shields.io/badge/MCP-Server-orange?style=flat-square)](https://modelcontextprotocol.io)
@@ -58,9 +58,9 @@ An MCP SSH server is the most dangerous tool you can hand an agent: a shell on m
 
 ## Choose your workspace
 
-**Desktop application (`4.4.13`):** one installation with its own runtime,
+**Desktop application (`4.4.14`):** one installation with its own runtime,
 terminal, file browser and server settings. No separate Node.js or npm
-installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.13):
+installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.14):
 
 | Platform | File | Signature |
 |---|---|---|
@@ -68,7 +68,7 @@ installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases
 | Windows x64 / arm64 | `…-setup.exe` | **Not code-signed yet.** Windows shows *"Windows protected your PC"*: *More info → Run anyway*. Check the file against the SHA-256 in `release-manifest-win32.json` on the release (`ssh-manager app` does it for you). Signing comes in a later release. |
 | Linux x64 | `.deb`, `.AppImage` | Unsigned, as Linux packages usually are |
 
-**Already using npm / the CLI?** `npm update -g mcp-ssh-manager` brings 4.4.13,
+**Already using npm / the CLI?** `npm update -g mcp-ssh-manager` brings 4.4.14,
 and the V4 engine runs without an interface, from your existing `.env`, TOML or
 process variables — no automatic import, no forced wizard, no approval prompt
 unless you enable one per server. The one behaviour that tightens is **SSH
@@ -721,6 +721,8 @@ The hero animation ships twice, light and dark, swapped by `<picture>` on `prefe
 ---
 
 ## What's new
+
+**[4.4.14](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.14) — a security fix: `readonly` reads where a redirection writes.** Its built-in list refused a redirection to an absolute path outside `/tmp` and nothing else, so on a server in `readonly` a file could still be written through `>> ~/.ssh/authorized_keys`, `> /tmp/../etc/cron.d/x`, `> /tmpevil/x` or a bare name such as `> note`, which lands in the folder the shell is in ([GHSA-j939-75j9-hm29](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-j939-75j9-hm29), reported privately). `readonly` now allows a redirection only to `/dev/null`, `/dev/stdout`, `/dev/stderr` or a plain path below `/tmp/`. `restricted` also reads a redirection inside the script of `sh -c` and `eval`. A redirection to `/tmp/$USER.log` or to a path with `..` is now refused in `readonly`; `> /tmp/out.txt`, `2>/dev/null` and `2>&1` run as before.
 
 **[4.4.13](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.13) — a security fix: `readonly`, `restricted` and approval `destructive` read nine more spellings of a command the way the shell runs it.** After 4.4.10 each of them still ran on a server where the plain command is refused or asked about: a redirection written `>|`, one cut by a backslash and a newline, a command behind an assignment whose value holds a blank, a launcher called by its path (`/usr/bin/env -- "rm"`), `docker container stop`, a parameter the line sets (`v=clean; git $v -fd`, `for`, `set --`, `read`, a function's arguments), `rm --recursive --force`, and a quoted name inside the script of `sh -c` ([GHSA-fvqx-3723-q9wg](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-fvqx-3723-q9wg), reported by @juckchang). The script of `sh -c` and `eval` is now read as a line of its own, and options in front of a verb (`git -C dir reset --hard`, `apt-get -y install`, `docker -H host stop`) are read. A loop that takes its words from input or a substitution is refused only where one of them stands as the command or as what `git`, `docker` or `systemctl` is asked to do.
 

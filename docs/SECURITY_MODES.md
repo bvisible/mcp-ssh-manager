@@ -57,6 +57,18 @@ fewer commands than the shell ran
 `readonly` mode also checks the commands inside `$(…)` and backticks against its
 built-in list.
 
+Since 4.4.14 `readonly` also reads **where a redirection writes**, from the line and
+not as typed ([GHSA-j939-75j9-hm29](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-j939-75j9-hm29)).
+A redirection may write only to `/dev/null`, `/dev/stdout`, `/dev/stderr` or a plain
+path below `/tmp/`: letters, digits and `. _ + @ % = , : -`, with no `..` segment. A
+relative name (`> out.txt`), `~/…`, `/tmp/../…`, a path that only starts like
+`/tmp` (`/tmpevil/x`) and a target written with an expansion, a glob or a brace
+(`/tmp/$USER.log`, `/tmp/*`) are refused; `$$`, the process number, is allowed.
+`2>&1`, `>&2`, `<` and `<<<` write nothing and run as before. Up to 4.4.13 only an
+absolute path outside `/tmp` was refused, as typed. A symbolic link already below
+`/tmp` is not resolved, and the commands that write a file without a redirection
+(`cp`, `touch`, `sed -i`, `install`, `ln`) were never in the list of `readonly`.
+
 ### What the shell does to a command before it runs it
 
 A shell does not run the text it was given: it removes quotes and backslashes, joins

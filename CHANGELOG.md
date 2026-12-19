@@ -5,6 +5,49 @@ All notable changes to MCP SSH Manager will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.4.14] - 2026-12-19
+
+**A security fix: `readonly` reads where a redirection writes, instead of matching how it is spelled.** One change you
+may notice: on a server in `readonly`, a redirection is now allowed only to `/dev/null`, `/dev/stdout`, `/dev/stderr`
+or a plain path below `/tmp/`. `> /tmp/out.txt`, `2>/dev/null`, `2>&1`, `>&2` and `< file` run as before; a redirection
+to a relative name (`> out.txt`), to `~/…`, to a path with `..`, or to `/tmp/$USER.log` is refused. Details in
+[GHSA-j939-75j9-hm29](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-j939-75j9-hm29).
+
+### Security
+
+- **`readonly` let a file be written outside `/tmp`**
+  ([GHSA-j939-75j9-hm29](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-j939-75j9-hm29), reported privately). The docs say a
+  redirect outside `/tmp` is refused, but the built-in list only matched a redirection to an *absolute* path outside
+  `/tmp`, as typed. The shell wrote the same files through other spellings, and every one of them passed:
+  - a target under the home folder (`echo k >> ~/.ssh/authorized_keys`, `>~/x`, `1>~/x`, `2>>~/x`, `&>~/x`, `>|~/x`,
+    `<> ~/x`, `~root/x`);
+  - a path that leaves `/tmp` (`/tmp/../etc/cron.d/x`) or only starts like it (`/tmpevil/x`, `/dev/nullx`,
+    `/dev/null/../../etc/x`);
+  - a name relative to the folder the shell is in (`echo x > note`, `ls 2> err.txt`, `cd /etc && echo x > cron.d/x`);
+  - the same redirections after `exec` (`exec > ~/log`, `exec 3> ~/x`), inside a group, a loop, a substitution, and in
+    the script of `sh -c` and `eval`.
+
+  `readonly` now reads the targets of the redirections from the line, as `restricted` already did, and allows only
+  `/dev/null`, `/dev/stdout`, `/dev/stderr` and a plain path below `/tmp/` (letters, digits and `. _ + @ % = , : -`,
+  no `..` segment). A relative name, `~`, an expansion (`$$`, the process number, is the one allowed), a glob, a brace
+  and a quote the reader cannot resolve are refused. Affects every release from 3.5.0 to 4.4.13.
+- **`restricted` did not read a redirection inside the script of `sh -c` or `eval`.** Where the allowlist admits `sh`,
+  `sh -c 'echo x > ~/x'` was allowed although the same redirection written outside the script is refused. The scripts
+  are read as a line of their own since 4.4.13; their redirections are now refused as well.
+
+### Changed
+
+- **A target cut by a backslash and a newline is read whole**: `ls 2>\⏎/dev/null` writes `/dev/null`, and is
+  allowed in `readonly` and in `restricted` (it was refused in `restricted` as a write to a file named `\`).
+- **A `>` inside `[[ … ]]` or `$(( … ))` is still read as a redirection**, as `restricted` has always read it, so
+  `[[ "$a" > "$b" ]]` and `echo $((3>2))` are now refused in `readonly` too.
+- **`SECURITY.md` lists `security@neoservice.ai`** as the address for reports by e-mail. A reporter's mail to the address
+  it listed before came back as undeliverable.
+- **What stays out of reach, as before:** a symbolic link already present below `/tmp`, and a file written without a
+  redirection (`cp`, `touch`, `sed -i`, `install`, `ln`), which the list of `readonly` has never named.
+- `tests/test-policy-redirects.js` runs each line in a real shell, in a folder of its own, and checks that
+  `readonly` and `restricted` judge it, and that the ordinary lines still run.
+
 ## [4.4.13] - 2026-12-18
 
 **A security fix: `readonly`, `restricted` and approval `destructive` read nine more spellings of a command the way the

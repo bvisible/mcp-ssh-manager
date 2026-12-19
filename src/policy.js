@@ -121,6 +121,26 @@ const READONLY_DENY_REGEX = [
 ];
 
 /**
+ * Whether `readonly` lets a redirection write to this target, as the parser read it from the line.
+ * Only the null device, the standard streams and a plain path below /tmp/ qualify. A target that is
+ * relative, starts with `~`, holds a `..` segment, or is written with an expansion, a glob, a brace
+ * or a quote the reader cannot resolve is somewhere else as far as the reader can tell: `$$`, the
+ * process number, is the one expansion that is only digits.
+ *
+ * @param {string} target
+ * @returns {boolean}
+ */
+function isReadonlyWriteTarget(target) {
+  // A backslash that ends a line is removed by the shell before it reads on: `2>\<newline>/dev/null` is `2>/dev/null`.
+  const joined = target.replace(/\\\n/g, '');
+  const quoted = /^(["'])(.*)\1$/s.exec(joined);
+  const plain = (quoted ? quoted[2] : joined).replace(/\$\$/g, '1');
+  if (/^\/dev\/(?:null|stdout|stderr)$/.test(plain)) return true;
+  if (!/^\/tmp\/[A-Za-z0-9._+@%=,:/-]+$/.test(plain)) return false;
+  return !/(?:^|\/)\.\.(?:\/|$)/.test(plain);
+}
+
+/**
  * Compile a list of regex source strings into RegExp objects.
  * Invalid regexes are logged and skipped (returned list may be shorter than input).
  *
@@ -295,7 +315,7 @@ export function evaluatePolicy(serverConfig, toolName, command, args) {
       // and backticks: `echo $(rm -rf x)` has no space before its `rm`.
       // Each of them as the shell reads it too: `r\<newline>m`, `r""m` and `r${x}m` are `rm`.
       // And as the command it is inside a group: `(rm x)`, `{rm x}` and `if "rm" x` run `rm` (GHSA-c577-5jq9-pqq3).
-      const { finds, unreadable } = commandReadings(command);
+      const { finds, unreadable, writes } = commandReadings(command);
       if (unreadable) {
         return {
           allowed: false,
@@ -307,6 +327,15 @@ export function evaluatePolicy(serverConfig, toolName, command, args) {
         return {
           allowed: false,
           reason: `Command refused on server "${serverConfig.name}" (mode: readonly): matches built-in destructive pattern ${destructive}.`,
+        };
+      }
+      // Where a redirection writes is read from the line, not matched as typed: `~/.ssh/authorized_keys`,
+      // `/tmp/../etc/cron.d/x` and `note` are not absolute paths outside /tmp as typed, and each writes a file.
+      const stray = writes.find(target => !isReadonlyWriteTarget(target));
+      if (stray !== undefined) {
+        return {
+          allowed: false,
+          reason: `Command refused on server "${serverConfig.name}" (mode: readonly): it redirects output to "${stray}", and readonly only lets a redirection write to /dev/null, /dev/stdout, /dev/stderr or a plain path under /tmp/.`,
         };
       }
     }
@@ -346,12 +375,13 @@ export function evaluatePolicy(serverConfig, toolName, command, args) {
     // Each pattern is tested against every command on the line, not the line
     // as a whole: tested against the line, `^docker ps` only checked how it
     // started, and `docker ps; id` passed (GHSA-rfxw-26h6-7w42).
-    const { segments, substitutions, writes, problem } = splitShellCommand(command);
+    const { segments, substitutions, problem } = splitShellCommand(command);
 
     // A DENY pattern is tested on what each command is as typed and on what the
     // shell makes of it: `r""m`, `r\m`, `r${x}m` and a backslash-newline inside the
     // name all run `rm` (GHSA-4fp4-fggm-cf5c). The ALLOW patterns stay on the text as typed.
-    const { finds, unreadable, guessed } = commandReadings(command);
+    // `writes` holds the redirections of the script of `sh -c` and `eval` too, which are a line of their own.
+    const { finds, unreadable, guessed, writes } = commandReadings(command);
     const denied = deny.find(finds);
     if (denied) return refuse(`matches DENY pattern ${denied}`);
 

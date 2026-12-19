@@ -292,9 +292,17 @@ export function splitShellCommand(command, depth = 0) {
       let copiesDescriptor = false;
       if (text[j] === '&') { copiesDescriptor = true; j++; }
       while (text[j] === ' ' || text[j] === '\t') j++;
+      // The target is read through a backslash that ends a line, which the shell removes: `2>\<newline>/dev/null`
+      // writes /dev/null, and `>\<newline>~/x` writes under the home folder.
       let k = j;
-      while (k < text.length && !/[\s;&|<>()]/.test(text[k])) k++;
-      const target = text.slice(j, k);
+      while (text[k] === ' ' || text[k] === '\t' || (text[k] === '\\' && text[k + 1] === '\n')) k += text[k] === '\\' ? 2 : 1;
+      const targetStart = k;
+      while (k < text.length) {
+        if (text[k] === '\\' && text[k + 1] === '\n') { k += 2; continue; }
+        if (/[\s;&|<>()]/.test(text[k])) break;
+        k++;
+      }
+      const target = text.slice(targetStart, k).replace(/\\\n/g, '');
       const harmless = (copiesDescriptor && /^(\d+|-)$/.test(target))
         || (ch !== '<' && HARMLESS_WRITE_TARGETS.has(target));
       if (!harmless) result.writes.push(target || '(no target)');
@@ -1488,12 +1496,13 @@ const scriptsOf = segments => segments.flatMap(segment => scriptWordsOf(wordsOfC
  *
  * @param {string} command
  * @param {number} [depth] - How many scripts (`sh -c`, `eval`) the line is already inside
- * @returns {{finds: (pattern: RegExp) => boolean, unreadable: string|null, guessed: string|null, overflow: boolean}}
+ * @returns {{finds: (pattern: RegExp) => boolean, unreadable: string|null, guessed: string|null, overflow: boolean, writes: string[]}}
  *   `finds`: whether a pattern, without the `g` or `y` flag, matches one of the
- *   readings; the others as in `readSegments`
+ *   readings; `writes`: the targets of the redirections that open a file, in the line and in the
+ *   scripts inside it, as typed; the others as in `readSegments`
  */
 export function commandReadings(command, depth = 0) {
-  const { segments, substitutions, problem, tooDeep } = splitShellCommand(command);
+  const { segments, substitutions, writes, problem, tooDeep } = splitShellCommand(command);
   const main = readSegments([...segments, ...substitutions]);
   const misleading = MAY_MISLEAD.some(re => re.test(command))
     || (SUBSTITUTION.test(command) && HIDES_THE_END.test(command))
@@ -1509,7 +1518,8 @@ export function commandReadings(command, depth = 0) {
     finds: pattern => texts.some(text => pattern.test(text)) || anchored.some(text => pattern.exec(text)?.index === 0) || inner.some(each => each.finds(pattern)),
     unreadable: main.unreadable ?? other.unreadable ?? inner.find(each => each.unreadable)?.unreadable ?? (tooDeep ? TOO_DEEP : overflow ? TOO_MUCH : null),
     guessed: main.guessed ?? inner.find(each => each.guessed)?.guessed ?? null,
-    overflow
+    overflow,
+    writes: [...writes, ...inner.flatMap(each => each.writes)]
   };
 }
 

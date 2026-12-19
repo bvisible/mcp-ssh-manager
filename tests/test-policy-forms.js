@@ -162,7 +162,7 @@ check('approval asks about', askedAbout, asks, true);
 const stillAllowed = [
   // redirections
   'echo x >|/dev/null', 'echo x >|/tmp/out', 'echo x >&2', 'echo x 2>&1', 'echo x >& /dev/null', 'ls 2>${N}/dev/null'.replace('${N}', N),
-  `git status 2>${N} /dev/null`, 'echo x > out.txt', 'echo x >| out.txt',
+  `git status 2>${N} /dev/null`, 'echo x > /tmp/out.txt', 'echo x >| /tmp/out.txt',
   // git
   'git status', 'git log -n 5 --oneline', 'git -C /srv/app log', 'git diff --stat', 'git -c a=b log', 'git clean -n',
   'git push --dry-run', 'git log --follow-tags', 'x="a b" git status', 'git log --grep "reset --hard"',

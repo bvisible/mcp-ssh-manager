@@ -21,7 +21,7 @@ Report privately through either channel:
   [**Security** tab](https://github.com/bvisible/mcp-ssh-manager/security/advisories)
   of this repository and click **Report a vulnerability**. This keeps the report,
   discussion, and any resulting advisory private until a fix is released.
-- **Email** — <security@bvisible.ch> (or <jeremy@bvisible.ch>).
+- **Email** — <security@neoservice.ai> (or <jeremy@bvisible.ch>).
 
 Please include, as far as you can:
 
