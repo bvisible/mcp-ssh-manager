@@ -510,13 +510,23 @@ export function checkMongoFilter(query) {
     i += m[0].length;
     return m[0];
   };
-  const string = () => {
+  // A key is the name the checker compares against the operators, and the mongo shell reads the same text
+  // as JavaScript, which decodes \u0024, \x24, \u{24}, \44 and a backslash before a line break into other
+  // characters ("\u0024where" is `$where`; GHSA-mpp8-4j3q-mc28). A key therefore may not carry an escape
+  // other than the three that stand for themselves: a quote and the backslash. A value is data, whichever
+  // way it is spelled.
+  const string = (isKey = false) => {
     const quote = text[i];
     let value = '';
     i++;
     while (i < text.length && text[i] !== quote) {
       if (text[i] === '\n' || text[i] === '\r') fail('a line break inside a string');
-      if (text[i] === '\\') { value += text[i + 1]; i += 2; continue; }
+      if (text[i] === '\\') {
+        if (isKey && !/^["'\\]$/.test(text[i + 1] ?? '')) fail('an escape sequence in a key (only \\\\, \\" and \\\' are accepted there)');
+        value += text[i + 1];
+        i += 2;
+        continue;
+      }
       value += text[i++];
     }
     if (i >= text.length) fail('an unterminated string');
@@ -568,7 +578,7 @@ export function checkMongoFilter(query) {
   const key = () => {
     skip();
     const ch = text[i];
-    const name = ch === '"' || ch === '\'' ? string() : identifier() ?? (number() ? '' : fail('a key that is not a name'));
+    const name = ch === '"' || ch === '\'' ? string(true) : identifier() ?? (number() ? '' : fail('a key that is not a name'));
     if (MONGO_CODE_OPERATORS.has(name)) fail(`${name}, which runs JavaScript on the server`);
   };
   const object = () => {

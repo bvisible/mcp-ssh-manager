@@ -80,6 +80,7 @@ jobs:
           node scripts/test-upgrade-from-published.mjs 4.4.11
           node scripts/test-upgrade-from-published.mjs 4.4.12
           node scripts/test-upgrade-from-published.mjs 4.4.13
+          node scripts/test-upgrade-from-published.mjs 4.4.14
       # The same two steps as test.yml: Playwright from ui/package-lock.json
       # (npx finds the installed one), never a version npm exec would resolve.
       - name: Install browser

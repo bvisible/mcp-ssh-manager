@@ -385,7 +385,10 @@ own files, see above):
 `ssh_list_servers`, `ssh_download`, `ssh_tail`, `ssh_monitor`, `ssh_history`,
 `ssh_health_check`, `ssh_service_status`, `ssh_db_list`, `ssh_db_query`
 (one SELECT run in a read-only transaction; for MongoDB a filter document,
-never code), `ssh_backup_list`, `ssh_session_start`,
+never code: the operators that run JavaScript on the server, `$where`, `$function` and
+`$accumulator`, are refused however the key is spelled, and since 4.4.15 a quoted key
+carries no escape sequence except a backslash before a quote or a backslash,
+[GHSA-mpp8-4j3q-mc28](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-mpp8-4j3q-mc28)), `ssh_backup_list`, `ssh_session_start`,
 `ssh_session_list`, `ssh_session_close`, `ssh_connection_status`,
 `ssh_tunnel_list`, `ssh_tunnel_close`, `ssh_group_manage`, `ssh_command_alias`, `ssh_alias`,
 `ssh_hooks`, `ssh_profile`.

@@ -5,6 +5,32 @@ All notable changes to MCP SSH Manager will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.4.15] - 2026-12-20
+
+**A security fix: the MongoDB filter of `ssh_db_query` is read as the mongo shell reads it.** One change you may
+notice: a quoted key in a filter may no longer carry an escape sequence, except a backslash before a quote or before a
+backslash. `{"a.b": 1}`, `{"$gt": 5}`, `{"a\"b": 1}` and every filter with an escape in a *value*
+(`{"s": "line\nbreak"}`) run as before. Details in [GHSA-mpp8-4j3q-mc28](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-mpp8-4j3q-mc28).
+
+### Security
+
+- **A `$where` written with an escape ran JavaScript on the database server through a read-only tool**
+  ([GHSA-mpp8-4j3q-mc28](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-mpp8-4j3q-mc28), reported privately). `checkMongoFilter` refuses the operators that run JavaScript on the server
+  (`$where`, `$function`, `$accumulator`) by the name of a key, and hands the filter on unchanged; the mongo shell then
+  reads it as JavaScript. The checker kept the character after a backslash and decoded nothing, so `"\u0024where"` was
+  the name `u0024where` to it and `$where` to the shell: the plain spelling was refused and the escaped one passed. So
+  did `"\x24where"`, `"$wh\u0065re"`, `"\u{24}where"`, the octal `"\44where"`, a backslash before a line break inside
+  the key, and the same spellings of `$function` and `$accumulator`, at any depth and in either quote. The server then
+  evaluates the JavaScript of the value once per document: an expensive predicate is a load on the database, and the
+  predicate may read any field of the documents it examines. Affects every release from 3.8.6, which added the check,
+  to 4.4.14.
+  A quoted key now carries no escape sequence except `\\`, `\"` and `\'`, which stand for themselves, so there is no
+  decoding left to keep in step with the shell. A key with any other escape (`\n`, `\u00e9`, `\x41`) is refused, with
+  the escape named. A key with an escape cannot be unquoted either: the reader never accepted it.
+- `tests/test-mongo-filter-escapes.js` reads each filter twice, as the checker and as a JavaScript engine, and requires
+  that nothing the checker lets through reads as one of the three operators: 552 spellings built from every escape
+  form and a line continuation in either quote, 4 000 random ones, and the ordinary filters that must still pass.
+
 ## [4.4.14] - 2026-12-19
 
 **A security fix: `readonly` reads where a redirection writes, instead of matching how it is spelled.** One change you
