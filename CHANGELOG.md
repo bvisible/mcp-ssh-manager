@@ -5,6 +5,36 @@ All notable changes to MCP SSH Manager will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.4.16] - 2026-12-22
+
+**A security fix for `windows` servers that check what runs (`readonly`, `restricted` or approval).** What you may
+notice, on those servers only: some values and commands that were sent before are now refused. Linux servers and
+unrestricted Windows servers behave as before. Details in [GHSA-5cpg-vc9p-rf7p](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-5cpg-vc9p-rf7p).
+
+### Security
+
+- **A second command got past `readonly`, `restricted` and approval on a Windows server**
+  ([GHSA-5cpg-vc9p-rf7p](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-5cpg-vc9p-rf7p), reported privately). Command lines were quoted and read as for a Linux shell, while a `windows`
+  server hands them to PowerShell or `cmd.exe`. The report: the `file` of `ssh_tail` and the `database` of
+  `ssh_db_list` left their quoting. Found while fixing it: the same held for other arguments of read-only tools;
+  `cwd` left its PowerShell string through a typographic quote; and in `restricted`, a command given to
+  `ssh_execute` could hold a second one behind `\"` or a typographic quote. Affects 3.5.0 to 4.4.15.
+
+### Changed
+
+On a `windows` server in `readonly`, `restricted` or with approval:
+
+- a value given to a tool other than the command tools may hold letters, digits, spaces and `_ . , : ; + = @ # ~ - /
+  \ * ? [ ] ( ) { }`, and no word starting with `-`. A quote, `&`, `|`, `<`, `>`, `^`, `%`, `!`, `$`, a backtick or
+  a line break is refused, in a folder or file name too. SFTP transfers are not affected;
+- `ssh_db_query` is refused: a query cannot be quoted for a Windows shell;
+- a command holding a typographic quote, or a backslash directly before a quote (`"C:\dir\"`), is refused.
+
+Everywhere on Windows, `cwd` and the default folder are quoted for PowerShell with all five single-quote characters.
+
+`restricted` still reads a command with the rules of a Linux shell. These refusals close the spellings found; on a
+Windows server, anchor your patterns at both ends and keep the SSH account's rights narrow.
+
 ## [4.4.15] - 2026-12-20
 
 **A security fix: the MongoDB filter of `ssh_db_query` is read as the mongo shell reads it.** One change you may

@@ -6,12 +6,12 @@
     "url": "https://github.com/bvisible/mcp-ssh-manager",
     "source": "github"
   },
-  "version": "4.4.15",
+  "version": "4.4.16",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "mcp-ssh-manager",
-      "version": "4.4.15",
+      "version": "4.4.16",
       "transport": {
         "type": "stdio"
       },

@@ -157,7 +157,7 @@ import { loadToolConfig, isToolEnabled } from './tool-config-manager.js';
 import { evaluatePolicy } from './policy.js';
 import { buildBackgroundCommand, parseBackgroundStart } from './background-job.js';
 import { needsApproval, isControlPlaneListening, requestDecision, buildRequest, defaultSocketPath, isApprovalExempt, isReadOnlyAction, HANDLER_GATED_TOOLS } from './approval.js';
-import { shellQuote, shellPath, safeInteger, withRemoteTimeout, positional, databaseName } from './shell-quote.js';
+import { shellQuote, shellPath, safeInteger, withRemoteTimeout, positional, databaseName, powershellQuote } from './shell-quote.js';
 import { openStream, streamSocketPath } from './live-stream.js';
 import { transferPolicy, confineLocalPath } from './transfer-paths.js';
 import { ownFiles, writeTarget, syncTarget } from './own-files.js';
@@ -805,8 +805,7 @@ registerToolConditional(
       let fullCommand;
       if (workingDir) {
         if (platform === 'windows') {
-          const escapedDir = workingDir.replace(/'/g, '\'\'');
-          fullCommand = `Set-Location -LiteralPath '${escapedDir}'; ${expandedCommand}`;
+          fullCommand = `Set-Location -LiteralPath ${powershellQuote(workingDir)}; ${expandedCommand}`;
         } else {
           fullCommand = `cd -- ${shellPath(workingDir)} && ${expandedCommand}`;
         }
@@ -2197,8 +2196,7 @@ registerToolConditional(
           if (workingDir) {
             if (platform === 'windows') {
               // Single-quote escaping: replace ' with '' (PowerShell convention)
-              const escapedDir = workingDir.replace(/'/g, '\'\'');
-              fullCommand = `Set-Location -LiteralPath '${escapedDir}'; ${command}`;
+              fullCommand = `Set-Location -LiteralPath ${powershellQuote(workingDir)}; ${command}`;
             } else {
               fullCommand = `cd -- ${shellPath(workingDir)} && ${command}`;
             }
@@ -2650,15 +2648,13 @@ registerToolConditional(
       const platform = serverConfig?.platform || 'linux';
       if (cwd) {
         if (platform === 'windows') {
-          const escapedDir = cwd.replace(/'/g, '\'\'');
-          fullCommand = `Set-Location -LiteralPath '${escapedDir}'; ${fullCommand}`;
+          fullCommand = `Set-Location -LiteralPath ${powershellQuote(cwd)}; ${fullCommand}`;
         } else {
           fullCommand = `cd -- ${shellPath(cwd)} && ${fullCommand}`;
         }
       } else if (serverConfig?.defaultDir) {
         if (platform === 'windows') {
-          const escapedDir = serverConfig.defaultDir.replace(/'/g, '\'\'');
-          fullCommand = `Set-Location -LiteralPath '${escapedDir}'; ${fullCommand}`;
+          fullCommand = `Set-Location -LiteralPath ${powershellQuote(serverConfig.defaultDir)}; ${fullCommand}`;
         } else {
           fullCommand = `cd -- ${shellPath(serverConfig.defaultDir)} && ${fullCommand}`;
         }

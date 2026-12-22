@@ -150,6 +150,16 @@ Since then:
   substitutions inside one another) is asked about by approval and refused by the
   two modes.
 
+### Windows servers
+
+The modes read a command as a Linux shell would, and a `windows` server runs it in PowerShell or `cmd.exe`. Since
+4.4.16, on a `windows` server in `readonly`, `restricted` or with approval, these are refused: a command with a
+typographic quote or a backslash before a quote; `ssh_db_query`; and, for the other tools that build a command line,
+a value holding anything but letters, digits, spaces and `_ . , : ; + = @ # ~ - / \ * ? [ ] ( ) { }`, or a word
+starting with `-` ([GHSA-5cpg-vc9p-rf7p](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-5cpg-vc9p-rf7p)). This closes known spellings, it does not make the reading a PowerShell one: anchor
+`restricted` patterns at both ends, and give the SSH account only the rights it needs. The built-in `readonly` list
+names Unix commands: `Remove-Item` or `del` are not on it.
+
 ### Sessions: the line that was checked is the line that runs
 
 An interactive shell behind a terminal rewrites what it is given: the shell expands history references (`!!`, `^old^new`),

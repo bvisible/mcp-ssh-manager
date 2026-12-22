@@ -278,6 +278,53 @@ function rewritingCharacter(serverConfig, toolName, command) {
   return why ? { allowed: false, reason: `Command refused on server "${serverConfig.name}": ${why}.` } : null;
 }
 
+// A `windows` server hands the line to PowerShell or cmd.exe, while it is built and read here with the
+// quoting of a Linux shell (GHSA-5cpg-vc9p-rf7p). On a server that checks what runs:
+// PowerShell takes typographic quotes for quotes, and a backslash does not escape a quote there, so
+// `Get-Date "a\"; other; \""` is one command to the check and two to PowerShell.
+const WINDOWS_COMMAND_DIFFERENCE = /[\u2018-\u201e]|\\["']/;
+// A value goes into the line in POSIX quotes, which cmd.exe does not read at all: only characters
+// that mean nothing to either shell are accepted, and no word that would be taken for an option.
+const WINDOWS_PLAIN_VALUE = /^[\p{Ll}\p{Lu}\p{Lt}\p{Lo}\p{M}\p{Nd} _.,:;+=@#~\-/\\*?[\](){}]*$/u;
+const OPTION_WORD = /(^| )-(?=[^ ])/;
+// Their strings reach no command line: SFTP paths, a session's label, a search of the local history.
+const WINDOWS_UNQUOTED_TOOLS = new Set(['ssh_upload', 'ssh_download', 'ssh_session_start', 'ssh_history', 'ssh_tunnel_create']);
+
+/** The first string in the arguments that a Windows shell could read as more than a value. */
+function unsafeWindowsValue(value, name) {
+  if (typeof value === 'string') {
+    return WINDOWS_PLAIN_VALUE.test(value) && !OPTION_WORD.test(value) ? null : name;
+  }
+  if (!value || typeof value !== 'object') return null;
+  for (const [key, inner] of Object.entries(value)) {
+    const found = unsafeWindowsValue(inner, Array.isArray(value) ? name : key);
+    if (found) return found;
+  }
+  return null;
+}
+
+/**
+ * Refuse, on a checked `windows` server, what its shells would read differently from the check.
+ * @returns {{ allowed: false, reason: string } | null}
+ */
+function windowsReading(serverConfig, toolName, command, args) {
+  if (serverConfig?.platform !== 'windows' || !commandsAreChecked(serverConfig)) return null;
+  let why = null;
+  if (COMMAND_BEARING_TOOLS.has(toolName)) {
+    if (typeof command === 'string' && WINDOWS_COMMAND_DIFFERENCE.test(command)) {
+      why = 'the command holds a typographic quote, or a backslash before a quote, which PowerShell does not read as this check does';
+    }
+  } else if (toolName === 'ssh_db_query') {
+    why = 'a query cannot be quoted for a Windows shell';
+  } else if (!WINDOWS_UNQUOTED_TOOLS.has(toolName)) {
+    // `server` names our own configuration entry, it reaches no command line.
+    const rest = Object.fromEntries(Object.entries(args ?? {}).filter(([key]) => key !== 'server'));
+    const name = unsafeWindowsValue(rest, '');
+    if (name) why = `"${name}" holds a character or an option that a Windows shell could read as part of the command`;
+  }
+  return why ? { allowed: false, reason: `Tool "${toolName}" refused on server "${serverConfig.name}" (windows): ${why}.` } : null;
+}
+
 /**
  * Evaluate whether a tool invocation is allowed under the server's policy.
  *
@@ -294,6 +341,8 @@ export function evaluatePolicy(serverConfig, toolName, command, args) {
   // Applies to approval too, which leaves the mode unrestricted.
   const rewritten = rewritingCharacter(serverConfig, toolName, command);
   if (rewritten) return rewritten;
+  const windows = windowsReading(serverConfig, toolName, command, args);
+  if (windows) return windows;
 
   // Backward-compat fast path: no server config, missing mode, or unrestricted mode
   // → identical behavior to pre-v3.5.0. Not a single regex is compiled or matched.

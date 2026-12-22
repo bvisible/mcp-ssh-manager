@@ -28,6 +28,17 @@ export function shellQuote(value) {
   return SQ + String(value).replace(/'/g, SQ + '\\' + SQ + SQ) + SQ;
 }
 
+/**
+ * Quote one value for PowerShell. It takes U+2018 to U+201B for a single quote as well, so each of
+ * the five is doubled: doubling only `\'` let `x\u2019; command; \u2018` out of the string (GHSA-5cpg-vc9p-rf7p).
+ *
+ * @param {string} value
+ * @returns {string} The value as one single-quoted PowerShell string
+ */
+export function powershellQuote(value) {
+  return SQ + String(value).replace(/['\u2018\u2019\u201a\u201b]/g, '$&$&') + SQ;
+}
+
 // A control character (NUL, newline, tab, escape...) has no place in a name or a path.
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;

@@ -25,7 +25,7 @@
 [![Desktop app downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fbvisible%2Fmcp-ssh-manager%2Fstats%2Fdesktop.json&style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/latest)
 [![GitHub stars](https://img.shields.io/github/stars/bvisible/mcp-ssh-manager?style=flat-square&color=c04500)](https://github.com/bvisible/mcp-ssh-manager/stargazers)
 [![MCP Toplist](https://mcptoplist.com/badge/io.github.bvisible%2Fmcp-ssh-manager.svg)](https://mcptoplist.com/server/io.github.bvisible%2Fmcp-ssh-manager)
-[![Version](https://img.shields.io/badge/release-4.4.15-c04500?style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.15)
+[![Version](https://img.shields.io/badge/release-4.4.16-c04500?style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.16)
 [![Claude Code](https://img.shields.io/badge/Claude_Code-Compatible-5A67D8?style=flat-square&logo=anthropic)](https://claude.ai/code)
 [![OpenAI Codex](https://img.shields.io/badge/OpenAI_Codex-Compatible-00A67E?style=flat-square&logo=openai)](https://openai.com/codex)
 [![MCP](https://img.shields.io/badge/MCP-Server-orange?style=flat-square)](https://modelcontextprotocol.io)
@@ -58,9 +58,9 @@ An MCP SSH server is the most dangerous tool you can hand an agent: a shell on m
 
 ## Choose your workspace
 
-**Desktop application (`4.4.15`):** one installation with its own runtime,
+**Desktop application (`4.4.16`):** one installation with its own runtime,
 terminal, file browser and server settings. No separate Node.js or npm
-installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.15):
+installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.16):
 
 | Platform | File | Signature |
 |---|---|---|
@@ -68,7 +68,7 @@ installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases
 | Windows x64 / arm64 | `…-setup.exe` | **Not code-signed yet.** Windows shows *"Windows protected your PC"*: *More info → Run anyway*. Check the file against the SHA-256 in `release-manifest-win32.json` on the release (`ssh-manager app` does it for you). Signing comes in a later release. |
 | Linux x64 | `.deb`, `.AppImage` | Unsigned, as Linux packages usually are |
 
-**Already using npm / the CLI?** `npm update -g mcp-ssh-manager` brings 4.4.15,
+**Already using npm / the CLI?** `npm update -g mcp-ssh-manager` brings 4.4.16,
 and the V4 engine runs without an interface, from your existing `.env`, TOML or
 process variables — no automatic import, no forced wizard, no approval prompt
 unless you enable one per server. The one behaviour that tightens is **SSH
@@ -721,6 +721,8 @@ The hero animation ships twice, light and dark, swapped by `<picture>` on `prefe
 ---
 
 ## What's new
+
+**[4.4.16](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.16) — a security fix for Windows servers in `readonly`, `restricted` or with approval.** Lines were quoted and checked as for a Linux shell, while a `windows` server reads them with PowerShell or `cmd.exe`, so a file name, a database name, a folder or a command could carry a second command ([GHSA-5cpg-vc9p-rf7p](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-5cpg-vc9p-rf7p), reported privately). On such a server, values with shell characters and commands with typographic quotes or a backslash before a quote are now refused. Linux servers and unrestricted servers behave as before.
 
 **[4.4.15](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.4.15) — a security fix: the MongoDB filter of `ssh_db_query` reads a key as the shell does.** The check refused `$where`, `$function` and `$accumulator` by the name of a key, but read `"\u0024where"` as `u0024where` while the mongo shell reads it as `$where`, so the escaped spelling ran JavaScript on the server through a read-only tool ([GHSA-mpp8-4j3q-mc28](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-mpp8-4j3q-mc28), reported privately). A quoted key may now carry no escape except a backslash before a quote or a backslash; `\u0024`, `\x24`, `\u{24}`, an octal escape and a backslash before a line break are refused. A value is unchanged, and so is every ordinary filter.
 
