@@ -2504,7 +2504,8 @@ registerToolConditional(
     try {
       // With a transferRoot on the server every local file must be inside it, as for
       // ssh_upload. All of them are checked before the first one is sent or any hook runs.
-      const policy = transferPolicy(await getServerConfig(server), 'ssh_deploy');
+      const serverConfig = await getServerConfig(server);
+      const policy = transferPolicy(serverConfig, 'ssh_deploy');
       const sources = files.map(file => (policy ? confineLocalPath(policy, file.local, { direction: 'read' }) : file.local));
       const ssh = await getConnection(server);
 
@@ -2526,7 +2527,8 @@ registerToolConditional(
         const deployOptions = {
           ...options,
           owner: options.owner || needs.suggestedOwner,
-          permissions: options.permissions || needs.suggestedPerms
+          permissions: options.permissions || needs.suggestedPerms,
+          platform: serverConfig.platform
         };
 
         const strategy = buildDeploymentStrategy(file.remote, deployOptions);
@@ -2536,8 +2538,6 @@ registerToolConditional(
         results.push(`✅ Uploaded ${path.basename(file.local)} to temp location`);
 
         // Execute deployment strategy
-        const deployServers = await loadServerConfig();
-        const deployServerConfig = deployServers[server.toLowerCase()];
         for (const step of strategy.steps) {
           const command = step.command.replace('{{tempFile}}', () => shellQuote(tempFile));
 
@@ -2546,7 +2546,7 @@ registerToolConditional(
           const result = await execCommandWithTimeout(
             ssh,
             command,
-            { platform: deployServerConfig?.platform, stdin: step.stdin ?? null },
+            { platform: serverConfig.platform, stdin: step.stdin ?? null },
             15000
           );
 

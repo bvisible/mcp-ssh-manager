@@ -29,7 +29,8 @@ export function buildDeploymentStrategy(remotePath, options = {}) {
     owner = null,
     permissions = null,
     backup = true,
-    restart = null
+    restart = null,
+    platform = 'linux'
   } = options;
 
   const strategy = {
@@ -103,10 +104,13 @@ export function buildDeploymentStrategy(remotePath, options = {}) {
     });
   }
 
-  // Step 7: Cleanup temp file
+  // Step 7: Cleanup temp file. In Windows PowerShell `rm` is Remove-Item, which
+  // refuses `-f` as ambiguous between -Filter and -Force (#231).
   strategy.steps.push({
     type: 'cleanup',
-    command: 'rm -f {{tempFile}}'
+    command: platform === 'windows'
+      ? 'Remove-Item -Force -LiteralPath {{tempFile}}'
+      : 'rm -f {{tempFile}}'
   });
 
   return strategy;
