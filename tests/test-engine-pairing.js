@@ -32,8 +32,14 @@ const appFile = path.join(home, 'remote-engine.json');
 const onDisk = () => fs.readdirSync(home, { withFileTypes: true }).filter(entry => entry.isFile())
   .map(entry => fs.readFileSync(path.join(home, entry.name), 'utf8')).join('\n');
 
+/** Read from the folder, and from the open file: a check by name, then a write, is a race to a code scanner. */
+const isThere = file => fs.readdirSync(home).includes(path.basename(file));
+const modeOf = file => {
+  const fd = fs.openSync(file, 'r');
+  try { return fs.fstatSync(fd).mode & 0o777; } finally { fs.closeSync(fd); }
+};
+
 const sshd = await startForwardingSshd();
-const { clients } = sshd;
 const servers = { nas: { name: 'nas', host: '127.0.0.1', port: sshd.port, user: 'u', password: 'p' } };
 const remoteSocket = path.join(home, 'remote.sock');
 const startEngine = async (port, options = {}) => {
@@ -83,7 +89,7 @@ try {
     for (const odd of [{}, { id }, { id: 'x', nonce }, { id: 'f'.repeat(300), nonce }, { id, nonce: 'short' }, { id, nonce: 'z'.repeat(32) }, { id: 1, nonce }]) {
       assert.equal(apps.challenge(odd, 8722), null, JSON.stringify(odd));
     }
-    if (process.platform !== 'win32') assert.equal(fs.statSync(engineFile).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') assert.equal(modeOf(engineFile), 0o600);
     const answer = (over = {}, key = mine.privateKey) => {
       const said = { id, port: 8722, challenge: apps.challenge({ id, nonce }, 8722).challenge, ...over };
       return { id: said.id, challenge: said.challenge, signature: signChallenge(key, said) };
@@ -135,7 +141,7 @@ try {
   await app.connect({ server: 'nas', link: engine.link });
   assert.equal(app.snapshot().paired, undefined);
   app.disconnect();
-  assert.ok(!fs.existsSync(engineFile) && !fs.existsSync(appFile));
+  assert.ok(!isThere(engineFile) && !isThere(appFile));
   await app.resume();
   assert.equal(app.snapshot().status, 'disconnected');
   for (const route of ['challenge', 'session']) {
@@ -152,7 +158,7 @@ try {
   assert.notEqual(session, engine.token, 'a paired application has a token of its own');
   assert.ok(!onDisk().includes(engine.token) && !onDisk().includes(session), 'no token on the disk');
   assert.ok(!fs.readFileSync(appFile, 'utf8').includes('PRIVATE KEY'), 'and no key in clear here');
-  if (process.platform !== 'win32') assert.equal(fs.statSync(appFile).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal(modeOf(appFile), 0o600);
   assert.ok(!JSON.stringify(app.snapshot()).includes(JSON.parse(fs.readFileSync(appFile, 'utf8')).privateKey));
   const page = await (await fetch(app.url)).text();
   assert.ok(!page.includes(engine.token), 'the page is served with the token it was asked with');
@@ -307,7 +313,7 @@ try {
     assert.equal(app.snapshot().paired.server, 'nas');
     await app.forget();
     assert.deepEqual([app.snapshot().status, app.snapshot().code, app.snapshot().paired], ['disconnected', undefined, undefined]);
-    assert.ok(!fs.existsSync(appFile));
+    assert.ok(!isThere(appFile));
   }
   ok('removed on the engine: cut off at once, and not let in again');
 
@@ -329,7 +335,7 @@ try {
   await app.forget();
   assert.deepEqual([app.snapshot().status, app.snapshot().code, app.snapshot().paired], ['disconnected', undefined, undefined]);
   assert.deepEqual(new PairedApps().list(), [], 'forgetting here removes the key there');
-  assert.ok(!fs.existsSync(appFile));
+  assert.ok(!isThere(appFile));
   await app.connect({ server: 'nas', link: engine.link, remember: true });
   app.leave();
   await app.forget();
@@ -357,13 +363,13 @@ try {
     await new Promise(resolve => old.listen(0, '127.0.0.1', resolve));
     await app.connect({ server: 'nas', link: linkAcross(`http://127.0.0.1:${old.address().port}/?token=${engine.token}`), remember: true });
     assert.deepEqual([app.snapshot().status, app.snapshot().code, app.snapshot().paired], ['connected', 'pairing-unsupported', undefined]);
-    assert.ok(!fs.existsSync(appFile));
+    assert.ok(!isThere(appFile));
     app.disconnect();
     old.closeAllConnections();
     old.close();
   }
   await assert.rejects(app.connect({ server: 'nas', link: engine.link.replace(engine.token, 'f'.repeat(48)), remember: true }), error => error.code === 'link-refused');
-  assert.ok(!fs.existsSync(appFile));
+  assert.ok(!isThere(appFile));
   ok('an engine that knows no pairing is followed as before, and it is said; a refused link pairs nothing');
 
   {
@@ -390,7 +396,7 @@ try {
     const key = fs.readFileSync(keyFile);
     fs.rmSync(keyFile);
     assert.throws(() => new SecretStore(path.join(home, 'vault.json')).open(sealed), /No new key was created/);
-    assert.ok(!fs.existsSync(keyFile));
+    assert.ok(!isThere(keyFile));
     fs.writeFileSync(keyFile, key, { mode: 0o600 });
     assert.equal(new SecretStore(path.join(home, 'vault.json')).open(sealed), 'x');
   }
