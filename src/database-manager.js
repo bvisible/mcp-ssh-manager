@@ -728,7 +728,7 @@ function onlyPlainArguments(text, start) {
  * @param {string} query - A query that passed isSafeQuery
  * @throws {Error} When the query names or can hide such a function
  */
-export function assertReadablePostgreSQLQuery(query) {
+function assertReadablePostgreSQLQuery(query) {
   // Names are looked for with that one letter replaced, a character for a character, so that a position in
   // `text` is the same in `query`: arguments are read in the query as it is ($A$ does not end at $a$).
   const text = query.replace(/\u0130/g, 'i');
