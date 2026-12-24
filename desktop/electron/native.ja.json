@@ -56,5 +56,6 @@
   "Another copy is already running, or a stale socket is in the way.": "別のインスタンスがすでに実行中か、残っているソケットが起動を妨げています。",
   "The socket path may be too long for this system, or the port could not be opened.": "ソケットのパスがこのシステムでは長すぎるか、ポートを開けませんでした。",
   "Remote engine: {{v0}}": "リモートエンジン: {{v0}}",
-  "Remote engine: {{v0}} (reconnecting…)": "リモートエンジン: {{v0}}（再接続中…）"
+  "Remote engine: {{v0}} (reconnecting…)": "リモートエンジン: {{v0}}（再接続中…）",
+  "The file could not be downloaded": "ファイルをダウンロードできませんでした"
 }

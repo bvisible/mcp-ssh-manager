@@ -56,5 +56,6 @@
   "Another copy is already running, or a stale socket is in the way.": "另一个实例已在运行，或有残留的套接字占用了路径。",
   "The socket path may be too long for this system, or the port could not be opened.": "套接字路径在此系统上可能过长，或端口无法打开。",
   "Remote engine: {{v0}}": "远程引擎：{{v0}}",
-  "Remote engine: {{v0}} (reconnecting…)": "远程引擎：{{v0}}（正在重新连接…）"
+  "Remote engine: {{v0}} (reconnecting…)": "远程引擎：{{v0}}（正在重新连接…）",
+  "The file could not be downloaded": "无法下载该文件"
 }

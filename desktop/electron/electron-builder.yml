@@ -17,6 +17,7 @@ files:
   - native.*.json
   - local-shell.mjs
   - window-close.mjs
+  - announcements.mjs
   - smoke-test.mjs
   - package.json
   # The menu-bar glyph is loaded at runtime from __dirname/resources, so it has

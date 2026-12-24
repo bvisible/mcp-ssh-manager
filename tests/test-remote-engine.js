@@ -163,6 +163,60 @@ try {
   }
   ok('a request raised while the first list is being read is not missed');
 
+  // That machine may be less trusted than this one: what it lists is only words to show.
+  const stub = async handle => {
+    const server = http.createServer((req, res) => {
+      if (req.url.startsWith('/api/events')) return void res.writeHead(200, { 'content-type': 'text/event-stream' }).write(': connected\n\n');
+      handle(res);
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    return {
+      link: `http://127.0.0.1:${server.address().port}/?token=${token}`,
+      stop: () => { server.closeAllConnections(); server.close(); },
+    };
+  };
+  {
+    const hostile = await stub(res => res.end(JSON.stringify({ pending: [
+      { id: 'x', server: { toString: 1 }, command: ['ls'], tool: 7, destructive: 'yes', args: { a: 1 } },
+      { id: 'y', server: `prod\n${'p'.repeat(5000)}`, command: 'c'.repeat(50000), tool: 'ssh_execute', destructive: true },
+      { id: 'i'.repeat(5000), server: 'prod' }, { id: 5 }, null, 'text',
+      ...Array.from({ length: 5000 }, (_, n) => ({ id: `n${n}`, server: 'prod', command: 'id' })),
+    ] })));
+    await engine.connect({ server: 'nas', link: hostile.link });
+    assert.deepEqual(engine.pending[0], { id: 'x', server: '', tool: '', command: '', destructive: false });
+    assert.equal(engine.pending[1].id, 'y');
+    assert.ok(/^prod p+$/.test(engine.pending[1].server) && engine.pending[1].server.length <= 60);
+    assert.ok(engine.pending[1].command.length <= 1000 && engine.pending[1].destructive === true);
+    assert.equal(engine.pending[2].id, 'n0', 'an id that is not one is left out');
+    assert.equal(engine.pending.length, 200);
+    engine.disconnect();
+    hostile.stop();
+  }
+  ok('what that machine lists is taken as short text, and only so much of it');
+
+  {
+    const heard = [];
+    const stops = [engine.subscribe(() => { throw new Error('a menu that cannot be drawn'); }),
+      engine.subscribe(snapshot => heard.push(snapshot.status))];
+    await engine.connect({ server: 'nas', link });
+    for (const client of clients) client.end();
+    await until(() => heard.includes('reconnecting') && heard.at(-1) === 'connected', 'back in spite of the failing listener');
+    engine.disconnect();
+    assert.equal(heard.at(-1), 'disconnected');
+    for (const stopListening of stops) stopListening();
+  }
+  ok('a listener that fails stops neither the connection nor the others');
+
+  {
+    const stalled = await stub(res => { res.write('{"pending":'); });
+    const impatient = new RemoteEngine({ loadServers: () => servers, readMs: 200 });
+    await assert.rejects(impatient.connect({ server: 'nas', link: stalled.link }),
+      error => error.code === 'engine-unreachable' && /No control plane answered/.test(error.message));
+    assert.equal(impatient.snapshot().status, 'disconnected');
+    stalled.stop();
+  }
+  ok('an answer that never ends is given up');
+
   // ── the endpoints the window uses ───────────────────────────────────────
   const opened = [];
   const provider = {

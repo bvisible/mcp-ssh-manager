@@ -56,5 +56,6 @@
   "Another copy is already running, or a stale socket is in the way.": "Une autre copie est déjà en cours d’exécution, ou un socket périmé fait obstacle.",
   "The socket path may be too long for this system, or the port could not be opened.": "Le chemin du socket est peut-être trop long pour ce système, ou le port n’a pas pu être ouvert.",
   "Remote engine: {{v0}}": "Moteur distant : {{v0}}",
-  "Remote engine: {{v0}} (reconnecting…)": "Moteur distant : {{v0}} (reconnexion…)"
+  "Remote engine: {{v0}} (reconnecting…)": "Moteur distant : {{v0}} (reconnexion…)",
+  "The file could not be downloaded": "Le fichier n’a pas pu être téléchargé"
 }

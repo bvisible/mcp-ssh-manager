@@ -33,6 +33,7 @@ import { localShellLaunch, localShellName } from './local-shell.mjs';
 import { nativeLanguage, nativeText } from './locale.mjs';
 import { applicationMenuTemplate, contextMenuTemplate } from './native-menu.mjs';
 import { quitAfterStop, shouldQuitOnWindowAllClosed } from './window-close.mjs';
+import { Announcements } from './announcements.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -174,12 +175,14 @@ let mainWindow = null;
 let remoteEngine = null;
 /** @type {BrowserWindow|null} That engine's own interface. */
 let remoteWindow = null;
+/** Its page did not load, for want of a connection: loaded again when there is one. */
+let remotePageFailed = false;
 /** @type {Tray|null} Module-level, or it is garbage collected and vanishes. */
 let tray = null;
 /** What the menu was last built from, so it is only rebuilt when it changed. */
 let trayState = '';
 /** Requests already announced, so a queue that stays full is not announced twice. */
-const announced = new Set();
+const announcements = new Announcements();
 /**
  * What the updater is doing. Shown in the menu bar, and handed to the control
  * plane so the window can show it too (Options → Updates, the sidebar), because
@@ -232,7 +235,8 @@ async function startControlPlane() {
   // The menu bar and the notifications follow at once rather than at the next tick,
   // and a window onto an engine that is gone has nothing left to show.
   remoteEngine.subscribe(({ status }) => {
-    if (status === 'disconnected') remoteWindow?.close();
+    if (status === 'disconnected') closeRemoteWindow();
+    if (status === 'connected' && remotePageFailed) loadRemotePage();
     refreshTray();
   });
 
@@ -354,8 +358,8 @@ function createWindow(url) {
  * Its page comes from that machine, through the SSH forward, and may be an older or newer version
  * than this application. So what tells it apart cannot be left to the page: it keeps the system's
  * title bar, which names the server and which the page cannot change. Its storage is its own, it is
- * granted no permission (notifications are raised here, from `announce`), and it opens nothing but
- * web links.
+ * granted no permission (notifications are raised here, from `announce`), it opens nothing but web
+ * links, and it has no say in being closed.
  */
 function showRemoteWindow() {
   const url = remoteEngine?.url;
@@ -364,8 +368,9 @@ function showRemoteWindow() {
   const title = text('Remote engine: {{v0}}', { v0: remoteEngine.snapshot().server });
   if (remoteWindow) {
     if (new URL(remoteWindow.webContents.getURL() || 'about:blank').origin !== origin) {
-      remoteWindow.close();
+      remoteWindow.destroy();
     } else {
+      if (remotePageFailed) loadRemotePage();
       if (remoteWindow.isMinimized()) remoteWindow.restore();
       remoteWindow.show();
       remoteWindow.focus();
@@ -383,29 +388,74 @@ function showRemoteWindow() {
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, partition: 'remote-engine' },
   });
   remoteWindow = window;
-  const openLink = target => { if (/^https?:\/\//i.test(target)) void shell.openExternal(target); };
-  window.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
+  const { webContents } = window;
+  const openLink = target => {
+    if (!target.startsWith(`${origin}/`)) {
+      if (/^https?:\/\//i.test(target)) void shell.openExternal(target);
+      return;
+    }
+    // A file of that machine. Downloaded here rather than by the browser, whose history would keep
+    // the address, and with the token out of the address: macOS writes that one on the file.
+    const file = new URL(target);
+    const token = file.searchParams.get('token') ?? '';
+    file.searchParams.delete('token');
+    webContents.downloadURL(file.href, { headers: { 'x-control-token': token } });
+  };
+  webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
+  webContents.session.removeAllListeners('will-download');
+  webContents.session.on('will-download', (event, item) => {
+    // A file comes as an attachment; anything else is that engine saying why it cannot send it.
+    if (item.getContentDisposition()) return;
+    event.preventDefault();
+    if (!window.isDestroyed()) void dialog.showMessageBox(window, { type: 'error', message: text('The file could not be downloaded') });
+  });
   // Asked before, and answered "granted" by default: without it the page believes it may notify.
-  window.webContents.session.setPermissionCheckHandler(() => false);
+  webContents.session.setPermissionCheckHandler(() => false);
   window.on('page-title-updated', event => event.preventDefault());
   window.once('ready-to-show', () => window.show());
-  window.webContents.setWindowOpenHandler(({ url: target }) => {
+  webContents.setWindowOpenHandler(({ url: target }) => {
     openLink(target);
     return { action: 'deny' };
   });
-  window.webContents.on('will-navigate', (event, target) => {
+  webContents.on('will-navigate', (event, target) => {
     if (!target.startsWith(`${origin}/`)) {
       event.preventDefault();
       openLink(target);
     }
   });
-  window.webContents.on('context-menu', (_event, params) => {
+  // A page may ask to stay open, and one that does would keep the application from quitting.
+  webContents.on('will-prevent-unload', event => event.preventDefault());
+  // -3 is a load given up for another one.
+  webContents.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => {
+    if (isMainFrame && code !== -3) remotePageFailed = true;
+  });
+  webContents.on('context-menu', (_event, params) => {
     const template = contextMenuTemplate(params, nativeLang());
     if (template.length) Menu.buildFromTemplate(template).popup({ window });
   });
   window.on('closed', () => { if (remoteWindow === window) remoteWindow = null; });
+  loadRemotePage();
+}
+
+/** Load the remote engine's page, or load it again after a failure. */
+function loadRemotePage() {
+  const url = remoteEngine?.url;
+  if (!url || !remoteWindow) return;
+  remotePageFailed = false;
   // `plain`: a system title bar, so the page reserves no room for window buttons.
-  void window.loadURL(`${url}&shell=plain`);
+  remoteWindow.loadURL(`${url}&shell=plain`).catch(() => { /* did-fail-load has noted it */ });
+}
+
+/**
+ * The engine is no longer followed: its window has nothing left to show.
+ *
+ * On Windows and Linux the application quits with its last window, and losing an engine elsewhere is
+ * no reason to stop answering this machine's agents: the main window takes its place.
+ */
+function closeRemoteWindow() {
+  if (!remoteWindow) return;
+  if (!mainWindow && plane) createWindow(plane.url);
+  remoteWindow.destroy();
 }
 
 /** The language the application menu was last built in. */
@@ -455,17 +505,12 @@ function buildMenu(url) {
  * registered, and the page stands down when it is running inside a shell.
  *
  * @param {any[]} pending - Requests currently waiting on a decision, here and on the remote engine
+ * @param {boolean} reconnecting - The remote engine's are missing for want of a connection
  */
-function announce(pending) {
+function announce(pending, reconnecting) {
   if (!Notification.isSupported()) return;
 
-  const waiting = new Set(pending.map(request => request.id));
-  for (const id of [...announced]) if (!waiting.has(id)) announced.delete(id);
-
-  for (const request of pending) {
-    if (announced.has(request.id)) continue;
-    announced.add(request.id);
-
+  for (const request of announcements.next(pending, { reconnecting })) {
     const notification = new Notification({
       title: request.destructive
         ? text('{{v0}}: destructive command waiting', { v0: request.server })
@@ -529,7 +574,7 @@ function refreshTray() {
   if (signature === trayState) return;
   trayState = signature;
 
-  announce(pending);
+  announce(pending, remote.status === 'reconnecting');
 
   const focus = () => {
     if (mainWindow) {
@@ -889,18 +934,20 @@ app.whenReady().then(async () => {
 // place on every platform, keeping it running is safe wherever a tray icon
 // actually came up.
 app.on('window-all-closed', () => {
-  const home = plane ? path.dirname(plane.store.vaultPath) : undefined;
+  // Already quitting, and waiting for the control plane to stop: 'before-quit' finishes it.
+  if (!plane) return;
+  const home = path.dirname(plane.store.vaultPath);
   if (shouldQuitOnWindowAllClosed({ platform: process.platform, home, hasTray: Boolean(tray) })) {
     app.quit();
   }
 });
 
 app.on('before-quit', async event => {
-  remoteEngine?.disconnect();
   if (tray) { tray.destroy(); tray = null; }
   if (!plane) return;
   event.preventDefault();
   const closing = plane;
   plane = null;
+  remoteEngine?.disconnect();
   await quitAfterStop(app, closing);
 });

@@ -21,8 +21,12 @@ const LINK_HOSTS = new Set([LOOPBACK, 'localhost']);
 /** Pauses between attempts after a lost connection; the last one repeats. */
 const RETRY_MS = [1000, 2000, 5000, 10000, 30000];
 const REQUEST_TIMEOUT_MS = 15000;
+/** For the whole list of what is waiting, once its answer has begun. */
+const READ_TIMEOUT_MS = 60000;
 /** A list of waiting requests and a timeline: far below this, unless it is not a control plane. */
 const MAX_STATE_BYTES = 32 * 1024 * 1024;
+/** How many waiting requests are kept, and how long their words may be. */
+const MAX_WAITING = 200;
 /** What trying again cannot repair: a person has to do something first. */
 const FINAL = new Set(['link-refused', 'ssh-refused']);
 
@@ -51,6 +55,28 @@ const FINAL = new Set(['link-refused', 'ssh-refused']);
  * @property {Promise<void>|null} reading
  * @property {boolean} readAgain
  */
+
+/**
+ * A waiting request as this machine keeps it: the few words a menu and a notification show.
+ *
+ * The other machine writes them, and may be less trusted than this one: only text, of a bounded
+ * length, is taken. Everything else about a request is shown by that engine's own page.
+ *
+ * @param {any} request
+ * @returns {Array<{id: string, server: string, tool: string, command: string, destructive: boolean}>}
+ */
+function described(request) {
+  if (typeof request?.id !== 'string' || !request.id || request.id.length > 100) return [];
+  /** @param {unknown} value @param {number} length */
+  const words = (value, length) => (typeof value === 'string' ? value.slice(0, length).replace(/\s+/g, ' ') : '');
+  return [{
+    id: request.id,
+    server: words(request.server, 60),
+    tool: words(request.tool, 60),
+    command: words(request.command, 1000),
+    destructive: request.destructive === true,
+  }];
+}
 
 /**
  * @param {RemoteEngineCode} code
@@ -87,15 +113,17 @@ export class RemoteEngine {
    * @param {Object} options
    * @param {() => Record<string, any>} options.loadServers - The configured servers, read at each attempt
    * @param {number[]} [options.retryMs]
+   * @param {number} [options.readMs]
    */
-  constructor({ loadServers, retryMs = RETRY_MS }) {
+  constructor({ loadServers, retryMs = RETRY_MS, readMs = READ_TIMEOUT_MS }) {
     this.loadServers = loadServers;
     this.retryMs = retryMs;
+    this.readMs = readMs;
     /** @type {Set<(snapshot: RemoteEngineSnapshot) => void>} */
     this.listeners = new Set();
     /** @type {Session|null} */
     this.session = null;
-    /** @type {any[]} Requests waiting over there, as that engine describes them. */
+    /** @type {ReturnType<typeof described>} Requests waiting over there. */
     this.pending = [];
     /** @type {{status: RemoteEngineSnapshot['status'], server?: string, code?: RemoteEngineCode, error?: string}} */
     this.state = { status: 'disconnected' };
@@ -165,7 +193,12 @@ export class RemoteEngine {
 
   #tell() {
     const snapshot = this.snapshot();
-    for (const listener of this.listeners) listener(snapshot);
+    for (const listener of this.listeners) {
+      // Called in the middle of connecting or retrying, which a menu that cannot be drawn must not stop.
+      try { listener(snapshot); } catch (error) {
+        logger.error('A listener of the remote engine failed', { error: error.message });
+      }
+    }
   }
 
   /** @param {Session} session */
@@ -241,6 +274,11 @@ export class RemoteEngine {
     logger.info('Following a remote engine', { server: session.server, port: session.port });
   }
 
+  /** @param {Session} session */
+  #unreachable(session) {
+    return failure('engine-unreachable', `No control plane answered on port ${session.port} of ${session.server}`);
+  }
+
   /**
    * @param {Session} session
    * @param {string} path
@@ -249,8 +287,7 @@ export class RemoteEngine {
   #get(session, path) {
     return new Promise((resolve, reject) => {
       const { port } = /** @type {net.AddressInfo} */ (/** @type {net.Server} */ (session.listener).address());
-      const unreachable = () => failure('engine-unreachable',
-        `No control plane answered on port ${session.port} of ${session.server}`);
+      const unreachable = () => this.#unreachable(session);
       const request = http.get({ host: LOOPBACK, port, path, agent: false, headers: { 'x-control-token': session.token } });
       const deadline = setTimeout(() => request.destroy(), REQUEST_TIMEOUT_MS);
       request.on('error', () => { clearTimeout(deadline); reject(unreachable()); });
@@ -301,9 +338,16 @@ export class RemoteEngine {
         const { request, response } = await this.#get(session, '/api/state');
         let body = '';
         response.setEncoding('utf8');
-        for await (const chunk of response) {
-          body += chunk;
-          if (body.length > MAX_STATE_BYTES) request.destroy();
+        const deadline = setTimeout(() => request.destroy(), this.readMs);
+        try {
+          for await (const chunk of response) {
+            body += chunk;
+            if (body.length > MAX_STATE_BYTES) request.destroy();
+          }
+        } catch {
+          throw this.#unreachable(session);
+        } finally {
+          clearTimeout(deadline);
         }
         let pending;
         try { pending = JSON.parse(body).pending; } catch { /* reported below */ }
@@ -311,7 +355,7 @@ export class RemoteEngine {
           throw failure('engine-unreachable', `What answers on port ${session.port} of ${session.server} is not a control plane`);
         }
         if (session.closed) return;
-        this.pending = pending.filter(request => request && typeof request.id === 'string');
+        this.pending = pending.flatMap(described).slice(0, MAX_WAITING);
         if (session.live) this.#tell();
       } while (session.readAgain);
     };

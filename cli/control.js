@@ -57,7 +57,8 @@ ${GREEN}${BOLD}Control plane running${RESET}
   ${DIM}Audit:  ${auditPaths.length ? auditPaths.join(', ') : 'no server has AUDIT_LOG set — the timeline will only show approvals'}${RESET}
 
 ${DIM}The link carries a one-time token for this run. It approves commands on your
-servers, so treat it like a password: do not paste it anywhere.
+servers, so treat it like a password. The one place to paste it is your own
+SSH Manager application, to follow this engine (Options, Remote engine).
 
 Servers configured to require approval in the vault pause here for a decision.
 Run this process while using approval; stop it with Ctrl-C.${RESET}
