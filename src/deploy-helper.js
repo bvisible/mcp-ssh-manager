@@ -22,27 +22,31 @@ export function getTempFilename(originalName) {
 
 // A copy of the file in place, next to it. Each command prints the name of the copy it made, prints nothing
 // when there was no file, and fails when the copy could not be made or the folder cannot be looked into.
-const COPY_NAME = '.bak.$(date +%Y%m%d_%H%M%S)';
+// A name already taken gets _2, _3…: two deploys may fall in the same second, and the first copy is the one
+// that holds the file as it was. A copy that fails is removed, so it must never be that one.
+const FREE_COPY_NAME = 'copy=$file.bak.$(date +%Y%m%d_%H%M%S); first=$copy; n=2; ' +
+  'while [ -e "$copy" ]; do copy=${first}_$n; n=$((n+1)); done; ';
 
 function backupCommand(remotePath, platform) {
   if (platform === 'windows') {
     // try: Copy-Item on a file that another program holds writes an error and lets the script go on,
     // -ErrorAction Stop or not. [Console]: what the script writes itself is not wrapped nor put in CLIXML.
     return `$file = ${powershellQuote(remotePath)}; if (Test-Path -LiteralPath $file -PathType Leaf) { ` +
-      '$copy = $file + \'.bak.\' + (Get-Date -Format \'yyyyMMdd_HHmmss\'); ' +
+      '$first = $file + \'.bak.\' + (Get-Date -Format \'yyyyMMdd_HHmmss\'); $copy = $first; $n = 2; ' +
+      'while (Test-Path -LiteralPath $copy) { $copy = $first + \'_\' + $n; $n++ }; ' +
       'try { Copy-Item -LiteralPath $file -Destination $copy -ErrorAction Stop; [Console]::Out.WriteLine($copy) } ' +
       'catch { [Console]::Error.WriteLine($_.Exception.Message); ' +
       'Remove-Item -Force -LiteralPath $copy -ErrorAction SilentlyContinue; exit 1 } }';
   }
   const target = shellQuote(remotePath);
-  return `if [ -f ${target} ]; then copy=${target}${COPY_NAME}; ` +
-    'if cp ' + target + ' "$copy"; then printf \'%s\\n\' "$copy"; else rm -f "$copy"; exit 1; fi; ' +
+  return `file=${target}; if [ -f "$file" ]; then ${FREE_COPY_NAME}` +
+    'if cp "$file" "$copy"; then printf \'%s\\n\' "$copy"; else rm -f "$copy"; exit 1; fi; ' +
     `else [ -x ${shellQuote(path.posix.dirname(remotePath))} ]; fi`;
 }
 
 // The same with sudo, for a folder the account cannot write in. The copy keeps the owner and mode of the file.
-const SUDO_BACKUP_SCRIPT = `if [ -f "$1" ]; then copy=$1${COPY_NAME}; ` +
-  'if cp -p "$1" "$copy"; then printf \'%s\\n\' "$copy"; else rm -f "$copy"; exit 1; fi; fi';
+const SUDO_BACKUP_SCRIPT = `file=$1; if [ -f "$file" ]; then ${FREE_COPY_NAME}` +
+  'if cp -p "$file" "$copy"; then printf \'%s\\n\' "$copy"; else rm -f "$copy"; exit 1; fi; fi';
 
 /**
  * What a deploy says about its backup step: the copy that was made, or that there is none and why.

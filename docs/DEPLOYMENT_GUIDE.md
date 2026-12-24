@@ -138,7 +138,7 @@ The deployment tool automatically:
 
 Always enabled by default:
 - Creates timestamped backups before overwriting
-- Format: `original_file.bak.YYYYMMDD_HHMMSS`, next to the original
+- Format: `original_file.bak.YYYYMMDD_HHMMSS`, next to the original (`…_2` for a second copy made in the same second)
 - Made as the SSH user, then with sudo when the deploy itself uses sudo and that
   first try failed. A copy made with sudo keeps the owner and mode of the file.
 

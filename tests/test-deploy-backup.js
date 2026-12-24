@@ -47,6 +47,14 @@ if (process.platform === 'win32') {
     assert.ok(!fs.readdirSync(home).includes(path.basename(temp)));
     ok('Windows PowerShell keeps a copy, replaces the file and removes the temporary one');
 
+    // Two deploys in the same second: a function named like the cmdlet stands in for the clock.
+    const clock = 'function Get-Date { \'20261224_210000\' }; ';
+    const [again] = buildDeploymentStrategy(target, { platform: 'windows' }).steps;
+    const [one, two] = [run(clock + again.command), run(clock + again.command)].map(result => result.stdout.trim());
+    assert.deepEqual([one, two], ['', '_2'].map(end => `${target}.bak.20261224_210000${end}`));
+    for (const copy of [one, two]) fs.rmSync(copy);
+    ok('Windows PowerShell gives a second copy made in the same second a name of its own');
+
     // A file that another program holds open cannot be copied.
     const holder = spawn('powershell', words(`$ErrorActionPreference='Stop'; $held=[IO.File]::Open(${powershellQuote(target)},'Open','ReadWrite','None'); [Console]::Out.WriteLine('held'); Start-Sleep 60; $held.Close()`));
     const heard = await new Promise((resolve) => {
@@ -70,6 +78,31 @@ if (process.platform === 'win32') {
   }
   console.log(`\n✅ ${checks} checks passed`);
   process.exit(0);
+}
+
+// Copies made in the same second: `date` answers the same each time, and `cp` fails when told to.
+{
+  const folder = path.join(home, 'same second');
+  const tools = path.join(folder, 'tools');
+  fs.mkdirSync(tools, { recursive: true });
+  fs.writeFileSync(path.join(tools, 'date'), '#!/bin/sh\necho 20261224_210000\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(tools, 'sudo'), '#!/bin/sh\nexec "$@"\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(tools, 'cp'), '#!/bin/sh\n[ -z "$CP_FAILS" ] || { for last; do :; done; echo half > "$last"; exit 1; }\nexec /bin/cp "$@"\n', { mode: 0o755 });
+  const target = path.join(folder, 'app.conf');
+  const [{ command, retry }] = buildDeploymentStrategy(target, { owner: 'nobody' }).steps;
+  for (const [name, line] of [['the account', command], ['sudo', retry.command]]) {
+    const run = env => spawnSync('sh', ['-c', line], { env: { PATH: `${tools}:${process.env.PATH}`, ...env }, encoding: 'utf8' });
+    const kept = () => copiesOf(target).sort().map(copy => [copy.split('.bak.')[1], fs.readFileSync(path.join(folder, copy), 'utf8')]);
+    fs.writeFileSync(target, 'one');
+    assert.equal(run().stdout.trim(), `${target}.bak.20261224_210000`);
+    fs.writeFileSync(target, 'two');
+    assert.equal(run().stdout.trim(), `${target}.bak.20261224_210000_2`, name);
+    assert.deepEqual(kept(), [['20261224_210000', 'one'], ['20261224_210000_2', 'two']], name);
+    assert.equal(run({ CP_FAILS: '1' }).status, 1);
+    assert.deepEqual(kept(), [['20261224_210000', 'one'], ['20261224_210000_2', 'two']], `${name}: a copy that fails leaves the others`);
+    for (const copy of copiesOf(target)) fs.rmSync(path.join(folder, copy));
+  }
+  ok('a copy made in the same second as another keeps it, and so does one that fails');
 }
 
 // `sudo` for the test: it reads the password when asked to, and may then write in the closed folder.

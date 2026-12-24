@@ -5,6 +5,14 @@ All notable changes to MCP SSH Manager will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- `ssh_deploy` keeps every backup when the same file is deployed twice within one second. The second copy took the
+  name of the first and replaced it, so the file as it was before both deploys was lost; and since 4.5.1, a second
+  copy that failed removed the first. A name already taken now gets `_2`, `_3` and so on.
+
 ## [4.5.1] - 2026-12-24
 
 ### Security
