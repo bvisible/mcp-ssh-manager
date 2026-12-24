@@ -54,10 +54,15 @@ if (process.platform === 'win32') {
       holder.on('close', () => resolve(text));
     });
     assert.equal(heard, 'held');
-    const locked = run(buildDeploymentStrategy(target, { platform: 'windows' }).steps[0].command);
+    const [backup, copy] = buildDeploymentStrategy(target, { platform: 'windows' }).steps;
+    fs.writeFileSync(temp, 'three');
+    const locked = run(backup.command);
+    const refused = run(copy.command.replace('{{tempFile}}', () => powershellQuote(temp)));
     holder.kill();
     assert.notEqual(locked.status, 0, `a copy that failed is a failure: ${JSON.stringify({ ...locked, copies: copiesOf(target) })}`);
-    assert.match(describeBackup(target, { ...locked, code: locked.status }), /^⚠️ backup: no copy of /);
+    assert.match(describeBackup(target, { ...locked, code: locked.status }), /^⚠️ backup: no copy of [^<]* was kept \([^<]+\)$/);
+    assert.equal(copiesOf(target).length, 1, 'only the copy of the deploy before');
+    assert.notEqual(refused.status, 0, `the file was not replaced: ${JSON.stringify(refused)}`);
     ok('Windows PowerShell reports a copy that failed');
   } finally {
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

@@ -26,9 +26,13 @@ const COPY_NAME = '.bak.$(date +%Y%m%d_%H%M%S)';
 
 function backupCommand(remotePath, platform) {
   if (platform === 'windows') {
+    // try: Copy-Item on a file that another program holds writes an error and lets the script go on,
+    // -ErrorAction Stop or not. [Console]: what the script writes itself is not wrapped nor put in CLIXML.
     return `$file = ${powershellQuote(remotePath)}; if (Test-Path -LiteralPath $file -PathType Leaf) { ` +
       '$copy = $file + \'.bak.\' + (Get-Date -Format \'yyyyMMdd_HHmmss\'); ' +
-      'Copy-Item -LiteralPath $file -Destination $copy -ErrorAction Stop; [Console]::Out.WriteLine($copy) }';
+      'try { Copy-Item -LiteralPath $file -Destination $copy -ErrorAction Stop; [Console]::Out.WriteLine($copy) } ' +
+      'catch { [Console]::Error.WriteLine($_.Exception.Message); ' +
+      'Remove-Item -Force -LiteralPath $copy -ErrorAction SilentlyContinue; exit 1 } }';
   }
   const target = shellQuote(remotePath);
   return `if [ -f ${target} ]; then copy=${target}${COPY_NAME}; ` +
