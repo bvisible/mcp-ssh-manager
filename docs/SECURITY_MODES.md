@@ -398,10 +398,36 @@ own files, see above):
 never code: the operators that run JavaScript on the server, `$where`, `$function` and
 `$accumulator`, are refused however the key is spelled, and since 4.4.15 a quoted key
 carries no escape sequence except a backslash before a quote or a backslash,
-[GHSA-mpp8-4j3q-mc28](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-mpp8-4j3q-mc28)), `ssh_backup_list`, `ssh_session_start`,
+[GHSA-mpp8-4j3q-mc28](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-mpp8-4j3q-mc28);
+see also [what the database account may do](#what-a-query-can-reach)), `ssh_backup_list`, `ssh_session_start`,
 `ssh_session_list`, `ssh_session_close`, `ssh_connection_status`,
 `ssh_tunnel_list`, `ssh_tunnel_close`, `ssh_group_manage`, `ssh_command_alias`, `ssh_alias`,
 `ssh_hooks`, `ssh_profile`.
+
+### What a query can reach
+
+`ssh_db_query` accepts one `SELECT`, refuses the functions known to read or write outside the database or to act on
+the server, and runs the query in a read-only transaction. That stops an accident and the known ways around it. It is
+a list, and a list cannot know the functions an extension or an administrator adds: a `SELECT` may call any function
+the database account may execute.
+
+The boundary to rely on is that account. Give the tool a role made for reading:
+
+```sql
+-- PostgreSQL
+CREATE ROLE agent_read LOGIN PASSWORD '…';
+GRANT CONNECT ON DATABASE app TO agent_read;
+GRANT USAGE ON SCHEMA public TO agent_read;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO agent_read;
+```
+
+Not a superuser, no `REPLICATION` attribute, not a member of `pg_read_server_files`, `pg_write_server_files`,
+`pg_execute_server_program` or `pg_signal_backend`. In MySQL and MariaDB, grant `SELECT` on the databases it reads and
+never `FILE` or `SUPER`.
+
+On PostgreSQL, a function that runs a query given as text (`crosstab`, `connectby`, `query_to_xml`, `ts_stat`,
+`ts_rewrite`, `xpath_table`) is accepted only when each argument is a plain literal, so that the text it runs is
+checked too. Before 4.5.1 it was not ([GHSA-f7v3-cqp6-jrxw](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-f7v3-cqp6-jrxw)).
 
 ## Limitations
 

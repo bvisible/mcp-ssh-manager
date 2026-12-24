@@ -410,6 +410,7 @@ export function buildPostgreSQLQueryCommand(options) {
   if (!isSafeQuery(query)) {
     throw new Error('Only SELECT queries are allowed');
   }
+  assertReadablePostgreSQLQuery(query);
 
   let command = '';
   if (password) {
@@ -635,6 +636,121 @@ const FORBIDDEN_SQL_WORDS = [
 const FORBIDDEN_SQL = new RegExp(`\\b(${FORBIDDEN_SQL_WORDS.join('|')})\\b`, 'i');
 
 /**
+ * The text with the letters a database takes for ASCII ones written as such. MariaDB looks a function up by
+ * its upper-case name, where the dotless i and the long s become I and S: `load_f\u0131le` is LOAD_FILE.
+ * PostgreSQL lowers `\u0130` to i in a Turkish single-byte database. Accented letters stay distinct in both.
+ */
+const asciiLetters = text => text.toUpperCase().toLowerCase().replace(/i\u0307/g, 'i');
+
+// PostgreSQL functions whose effect a read-only transaction does not stop, and its ROLLBACK does not undo:
+// they work over another connection, on a replication slot, in the write-ahead log, on the server's
+// statistics, or on the pages of a table directly.
+const ACTING_PG_FUNCTIONS = [
+  'dblink_connect', 'dblink_connect_u', 'dblink_send_query', 'dblink_open',
+  'pg_create_physical_replication_slot', 'pg_create_logical_replication_slot',
+  'pg_copy_physical_replication_slot', 'pg_copy_logical_replication_slot',
+  'pg_drop_replication_slot', 'pg_replication_slot_advance', 'pg_sync_replication_slots',
+  'pg_logical_slot_get_changes', 'pg_logical_slot_get_binary_changes',
+  'pg_replication_origin_advance', 'pg_replication_origin_create', 'pg_replication_origin_drop',
+  'pg_switch_wal', 'pg_switch_xlog', 'pg_create_restore_point', 'pg_log_standby_snapshot',
+  'pg_backup_start', 'pg_backup_stop', 'pg_start_backup', 'pg_stop_backup',
+  'pg_wal_replay_pause', 'pg_wal_replay_resume', 'pg_xlog_replay_pause', 'pg_xlog_replay_resume',
+  'pg_logical_emit_message', 'pg_stat_reset\\w*', 'pg_stat_statements_reset',
+  'heap_force_kill', 'heap_force_freeze', 'pg_truncate_visibility_map',
+  'brin_summarize_new_values', 'brin_summarize_range', 'brin_desummarize_range', 'gin_clean_pending_list',
+  'pg_file_sync', 'pg_file_read',
+];
+const ACTING_PG = new RegExp(`\\b(${ACTING_PG_FUNCTIONS.join('|')})\\b`, 'i');
+
+// PostgreSQL functions that run a query they are given as text, or put one together from their arguments.
+const PG_RUNS_TEXT = /\b(query_to_xml|query_to_xmlschema|query_to_xml_and_xmlschema|ts_stat|ts_rewrite|crosstab[234]?|connectby|xpath_table)\b"?/gi;
+
+/**
+ * Whether the text goes on, from `start`, with an argument list made of plain literals only: `'…'` without a
+ * backslash, `$tag$…$tag$`, a number, true, false or null, each with an optional `::type`. What such a call
+ * runs is written in the query as it is, so the words above are found in it. Anything else (`||`, `E'…'`,
+ * `U&'…'`, a literal continued on the next line, a column, a comment) can make a text the check has not read.
+ */
+function onlyPlainArguments(text, start) {
+  let i = start;
+  const blank = () => { while (/[ \t\r\n\f\v]/.test(text[i] ?? '')) i++; };
+  const sticky = (pattern) => {
+    pattern.lastIndex = i;
+    const match = pattern.exec(text);
+    if (match) i += match[0].length;
+    return match;
+  };
+  const literal = () => {
+    if (text[i] === '\'') {
+      for (i++; i < text.length; i++) {
+        if (text[i] === '\\') return false;
+        if (text[i] !== '\'') continue;
+        if (text[i + 1] !== '\'') { i++; return true; }
+        i++;
+      }
+      return false;
+    }
+    const tag = sticky(/\$(?:[A-Za-z_]\w*)?\$/y);
+    if (tag) {
+      const end = text.indexOf(tag[0], i);
+      if (end === -1) return false;
+      i = end + tag[0].length;
+      return true;
+    }
+    return sticky(/(?:-?\d+(?:\.\d+)?|true|false|null)\b/iy) !== null;
+  };
+
+  blank();
+  if (text[i++] !== '(') return false;
+  for (;;) {
+    blank();
+    if (!literal()) return false;
+    blank();
+    if (text.startsWith('::', i)) {
+      i += 2;
+      blank();
+      if (!sticky(/[A-Za-z_]\w*/y)) return false;
+      blank();
+    }
+    if (text[i] === ')') return true;
+    if (text[i++] !== ',') return false;
+  }
+}
+
+/**
+ * Refuse the PostgreSQL queries whose effect the word list cannot read, or that the read-only transaction
+ * would let through. The list above is compared with the text of the query, so nothing here may let the
+ * server read another name than the one written.
+ *
+ * A list cannot know the functions an administrator adds. What a query can reach is set by the rights of the
+ * database account, and that is the boundary to rely on.
+ *
+ * @param {string} query - A query that passed isSafeQuery
+ * @throws {Error} When the query names or can hide such a function
+ */
+export function assertReadablePostgreSQLQuery(query) {
+  // Names are looked for with that one letter replaced, a character for a character, so that a position in
+  // `text` is the same in `query`: arguments are read in the query as it is ($A$ does not end at $a$).
+  const text = query.replace(/\u0130/g, 'i');
+
+  // PostgreSQL decodes U&"pg_read\005ffile" after this check has read it.
+  if (/u&"/i.test(text)) {
+    throw new Error('PostgreSQL queries may not contain an identifier written with Unicode escapes (U&"…"): write the name itself');
+  }
+
+  const acting = ACTING_PG.exec(text);
+  if (acting) {
+    throw new Error(`PostgreSQL function not allowed in a read-only query: ${acting[1]} acts on the server even in a read-only transaction`);
+  }
+
+  for (const call of text.matchAll(PG_RUNS_TEXT)) {
+    if (!onlyPlainArguments(query, call.index + call[0].length)) {
+      throw new Error(`PostgreSQL function ${call[1]} runs the text it is given: each of its arguments must be a plain literal ('…' without a backslash, $$…$$, a number), not one put together in the query`);
+    }
+  }
+}
+
+/**
  * Validate query is safe (SELECT only): one statement, beginning with SELECT,
  * containing none of the words above. The builders also run it inside a
  * read-only transaction, which catches what a word list cannot see, such as a
@@ -654,7 +770,7 @@ export function isSafeQuery(query) {
     return false;
   }
 
-  return !FORBIDDEN_SQL.test(statement);
+  return !FORBIDDEN_SQL.test(statement) && !FORBIDDEN_SQL.test(asciiLetters(statement));
 }
 
 /**

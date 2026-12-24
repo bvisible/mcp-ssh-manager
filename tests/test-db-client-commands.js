@@ -111,8 +111,10 @@ try {
   if (initdb && psql && fs.existsSync(pgCtl)) {
     const data = path.join(scratch, 'pg');
     const port = await freePort();
-    const init = spawnSync(initdb, ['-D', data, '-U', 'fixture', '-A', 'trust'], { encoding: 'utf8' });
-    const start = init.status === 0 && spawnSync(pgCtl, ['-D', data, '-o', `-p ${port} -k ${scratch} -c listen_addresses=''`, '-l', path.join(scratch, 'pg.log'), '-w', 'start'], { encoding: 'utf8' });
+    // Without a locale of its own, PostgreSQL refuses to start on macOS ("became multithreaded during startup").
+    const env = { ...process.env, LC_ALL: 'C' };
+    const init = spawnSync(initdb, ['-D', data, '-U', 'fixture', '-A', 'trust'], { encoding: 'utf8', env });
+    const start = init.status === 0 && spawnSync(pgCtl, ['-D', data, '-o', `-p ${port} -k ${scratch} -c listen_addresses=''`, '-l', path.join(scratch, 'pg.log'), '-w', 'start'], { encoding: 'utf8', env, stdio: 'ignore' });
     if (start && start.status === 0) {
       pg = { port, bin: path.dirname(psql) };
       stops.push(() => spawnSync(pgCtl, ['-D', data, '-m', 'immediate', 'stop']));
@@ -190,6 +192,9 @@ try {
         await query('postgresql', payload.replace('PROOF', proof), opts);
         assert.equal(fs.existsSync(proof), false, `psql ran a shell command from ${JSON.stringify(payload)}`);
       }
+      // The refusal reaches the caller with its reason (GHSA-f7v3-cqp6-jrxw).
+      assert.match((await query('postgresql', 'SELECT U&"pg_read\\005ffile"(\'/etc/passwd\')', opts)).text, /Unicode escapes/);
+      assert.match((await query('postgresql', 'SELECT pg_switch_wal()', opts)).text, /pg_switch_wal acts on the server/);
       ok(`PostgreSQL (real psql, server in readonly mode): queries answer, none of the ${PG_PAYLOADS.length} payloads reaches a shell`);
     } else {
       console.log('(no PostgreSQL here: the real psql check is skipped)');

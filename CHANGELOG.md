@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **`ssh_db_query` no longer lets through functions it means to refuse, nor some that act despite a read-only
+  transaction** ([GHSA-f7v3-cqp6-jrxw](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-f7v3-cqp6-jrxw), reported by wei303bc1). The list of refused functions was compared with the text of the query,
+  and a database reads names its own way: PostgreSQL decodes `U&"pg_read\005ffile"`, `query_to_xml` or `crosstab` run
+  a text put together in the query, and MariaDB takes `load_fıle` for `LOAD_FILE`. Functions such as `dblink_connect`,
+  `pg_drop_replication_slot` or `heap_force_kill` were not on the list. Depending on the rights of the database
+  account, a query could end a session, write, or read a file of the server.
+  **What you may notice**, on PostgreSQL only: an identifier written `U&"…"` is refused, and so are the functions that
+  act on replication slots, the write-ahead log, backups or statistics. `query_to_xml`, `ts_stat`, `ts_rewrite`,
+  `crosstab`, `connectby` and `xpath_table` run when each argument is a plain literal (`'…'` without a backslash,
+  `$$…$$`, a number). The refusal says which function and why.
+- The documentation says where the boundary is: a list cannot know every function of a database, the rights of the
+  database account can.
+
 ### Fixed
 
 - **`ssh_deploy` no longer says `✅ backup` when there is none.** Its first step copies the file that is about to be

@@ -5119,7 +5119,7 @@ registerToolConditional(
 registerToolConditional(
   'ssh_db_query',
   {
-    description: 'Runs a read-only query against a remote database. For mysql and postgresql it is strictly limited to one SELECT statement: the query must begin with SELECT, and INTO, file functions, and any insert, update, delete, drop, create, alter, truncate, grant, revoke, or exec keyword are rejected before execution; it then runs inside a read-only transaction, so the database itself refuses any write. For mongodb it runs a find() and requires the collection parameter; the query must be a filter document (JSON or mongo shell syntax such as ObjectId("…")), and $where, $function and $accumulator are refused. Returns the raw command output as text.',
+    description: 'Runs a read-only query against a remote database. For mysql and postgresql it is strictly limited to one SELECT statement: the query must begin with SELECT, and INTO, file functions, and any insert, update, delete, drop, create, alter, truncate, grant, revoke, or exec keyword are rejected before execution; it then runs inside a read-only transaction, so the database itself refuses any write. On postgresql, functions that act on the server anyway (replication slots, write-ahead log, statistics, dblink) are refused, and those that run a query given as text (crosstab, query_to_xml, ts_stat) take plain literals only. For mongodb it runs a find() and requires the collection parameter; the query must be a filter document (JSON or mongo shell syntax such as ObjectId("…")), and $where, $function and $accumulator are refused. Returns the raw command output as text.',
     inputSchema: {
       server: z.string().describe('Server name'),
       type: z.enum(['mysql', 'postgresql', 'mongodb'])
