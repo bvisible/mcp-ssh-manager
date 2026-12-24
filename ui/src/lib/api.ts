@@ -42,7 +42,11 @@ async function post<T>(path: string, body?: unknown, params?: Record<string, str
     headers: body === undefined ? {} : { 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? response.statusText);
+  if (!response.ok) {
+    const answer = await response.json().catch(() => ({}));
+    // `code`, where the control plane gives one, tells failures apart without reading a sentence.
+    throw Object.assign(new Error(answer.error ?? response.statusText), { code: answer.code as string | undefined });
+  }
   return response.json() as Promise<T>;
 }
 
@@ -825,7 +829,31 @@ export const appUpdate = {
   install: () => post<{ ok: true; restarting: true }>('/api/app-update/install'),
 };
 
-export const api = { servers, groups, commands, thresholds, history, migration, files, local, transfers, shells, ssh, health, state, hostKeys, desktop, agents, appUpdate };
+/** An engine on another machine, followed by the desktop application over SSH. */
+export interface RemoteEngine {
+  status: 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
+  server?: string;
+  /** Requests waiting for a decision over there. */
+  waiting: number;
+  /** Why it is not connected, when nobody asked for that. */
+  code?: string;
+  error?: string;
+}
+
+export const remoteEngine = {
+  /** null outside the desktop application, where /api/remote-engine is a 404. */
+  status: async (): Promise<RemoteEngine | null> => {
+    const response = await fetch(url('/api/remote-engine'));
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? response.statusText);
+    return response.json() as Promise<RemoteEngine>;
+  },
+  connect: (server: string, link: string) => post<RemoteEngine>('/api/remote-engine/connect', { server, link }),
+  disconnect: () => post<RemoteEngine>('/api/remote-engine/disconnect', {}),
+  open: () => post<RemoteEngine>('/api/remote-engine/open', {}),
+};
+
+export const api = { servers, groups, commands, thresholds, history, migration, files, local, transfers, shells, ssh, health, state, hostKeys, desktop, agents, appUpdate, remoteEngine };
 export type Api = typeof api;
 
 export interface VaultStatus {

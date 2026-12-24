@@ -16,7 +16,9 @@ export function usePendingRequests(): { pending: PendingRequest[]; drop: (id: st
     const refresh = () => state.get().then(s => setPending(s.pending)).catch(() => {});
     void refresh();
     return state.subscribe(event => {
-      if ((QUEUE_EVENTS as readonly string[]).includes(event.type)) void refresh();
+      // Back after a break: what was raised or answered meanwhile was announced to nobody here.
+      const back = event.type === 'connection' && event.status === 'connected';
+      if (back || (QUEUE_EVENTS as readonly string[]).includes(event.type)) void refresh();
     });
   }, []);
 

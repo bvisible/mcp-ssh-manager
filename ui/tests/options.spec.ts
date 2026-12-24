@@ -73,7 +73,7 @@ test.describe('the desktop application', () => {
 
   test('keeps Updates after every setting, just before About', async ({ page, app }) => {
     await openOptions(page, `${app.url}&shell=macos`);
-    await expect(page.getByRole('tab')).toHaveText([...SETTINGS, 'Updates', 'About']);
+    await expect(page.getByRole('tab')).toHaveText([...SETTINGS, 'Remote engine', 'Updates', 'About']);
     await page.getByRole('tab', { name: 'About' }).click();
     // The version of the application that is installed, as Updates says it.
     await expect(page.getByRole('tabpanel').getByRole('heading', { name: 'SSH Manager 4.0.0-beta.3' })).toBeVisible();

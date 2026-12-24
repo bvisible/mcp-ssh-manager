@@ -288,6 +288,13 @@ const HANDOVER_MS = 4000;
  * @property {() => Promise<unknown>} download
  * @property {() => void} install - Quits and installs; the application restarts
  * @property {(listener: (snapshot: AppUpdateSnapshot) => void) => (() => void)} subscribe
+ *
+ * @typedef {Object} RemoteEngineHooks - An engine on another machine (src/remote-engine.js)
+ * @property {() => import('./remote-engine.js').RemoteEngineSnapshot} snapshot
+ * @property {(request: {server: string, link: string}) => Promise<unknown>} connect
+ * @property {() => void} disconnect
+ * @property {() => void} open - Shows that engine's own window
+ * @property {(listener: (snapshot: import('./remote-engine.js').RemoteEngineSnapshot) => void) => (() => void)} subscribe
  */
 
 export class ControlPlane {
@@ -304,13 +311,15 @@ export class ControlPlane {
    * @param {() => void} [options.onHandover] - Called once this plane has stopped for the app
    * @param {Partial<import('./agent-clients.js').Context>} [options.agents] - Stand-ins for the
    *   AI tools' configuration files and commands (tests)
+   * @param {RemoteEngineHooks|null} [options.remoteEngine] - The application's connection to an
+   *   engine elsewhere; only the application passes it
    * @param {AppUpdates|null} [options.appUpdates] - The application's own updates; only the
    *   desktop application sets it
    */
   constructor({
     socketPath, port = 0, auditPaths = [], vaultPath = defaultVaultPath(),
     offerDesktop = false, desktop = {}, handoverMs = HANDOVER_MS, onHandover = null, agents = {},
-    appUpdates = null,
+    appUpdates = null, remoteEngine = null,
   }) {
     this.socketPath = socketPath;
     this.port = port;
@@ -335,6 +344,10 @@ export class ControlPlane {
     /** Where the AI tools' configurations are read and written (tests point it elsewhere). */
     this.agentContext = agentContext(agents);
     /** The application's updates, or null: then /api/app-update is a 404 like any unknown path. */
+    this.remoteEngine = remoteEngine;
+    this.stopRemoteEngine = remoteEngine
+      ? remoteEngine.subscribe(snapshot => this.#broadcast({ type: 'remote-engine', ...snapshot }))
+      : null;
     this.appUpdates = appUpdates;
     this.stopAppUpdates = appUpdates
       ? appUpdates.subscribe(snapshot => this.#broadcast({ type: 'app-update', ...snapshot }))
@@ -488,6 +501,7 @@ export class ControlPlane {
 
   async stop() {
     if (this.stopAppUpdates) this.stopAppUpdates();
+    if (this.stopRemoteEngine) this.stopRemoteEngine();
     if (this.auditTimer) clearInterval(this.auditTimer);
     for (const response of this.subscribers) response.end();
     this.subscribers.clear();
@@ -745,6 +759,16 @@ export class ControlPlane {
       if (req.method === 'POST') {
         const action = url.pathname.slice('/api/app-update/'.length);
         if (action === 'check' || action === 'download' || action === 'install') return this.#appUpdateAction(action, res);
+      }
+    }
+    // An engine on another machine, followed by the desktop application. 404 outside it.
+    if (this.remoteEngine && url.pathname.startsWith('/api/remote-engine')) {
+      if (req.method === 'GET' && url.pathname === '/api/remote-engine') return this.#json(res, 200, this.remoteEngine.snapshot());
+      if (req.method === 'POST') {
+        const action = url.pathname.slice('/api/remote-engine/'.length);
+        if (action === 'connect' || action === 'disconnect' || action === 'open') {
+          return this.#readJsonBody(req, res, payload => this.#remoteEngineAction(action, payload, res));
+        }
       }
     }
     if (req.method === 'DELETE' && url.pathname === '/api/hostkey') {
@@ -2374,6 +2398,37 @@ export class ControlPlane {
       return this.#json(res, 200, { client });
     } catch (error) {
       return this.#json(res, error.status || 500, { error: error.message });
+    }
+  }
+
+  /**
+   * Connect to an engine on another machine, leave it, or show its window. The
+   * answer never holds the link: it is a key to that engine.
+   *
+   * @param {'connect'|'disconnect'|'open'} action
+   * @param {any} payload - For connect: `{ server, link }`
+   * @param {import('http').ServerResponse} res - Response
+   */
+  async #remoteEngineAction(action, payload, res) {
+    const remote = /** @type {RemoteEngineHooks} */ (this.remoteEngine);
+    try {
+      if (action === 'connect') {
+        if (typeof payload?.server !== 'string' || typeof payload?.link !== 'string') {
+          return this.#json(res, 400, { error: 'Expected { server, link }' });
+        }
+        await remote.connect({ server: payload.server, link: payload.link });
+      } else if (action === 'disconnect') {
+        remote.disconnect();
+      } else {
+        if (!['connected', 'reconnecting'].includes(remote.snapshot().status)) {
+          return this.#json(res, 409, { error: 'Not connected to a remote engine' });
+        }
+        remote.open();
+      }
+      return this.#json(res, 200, remote.snapshot());
+    } catch (error) {
+      logger.warn('Remote engine action failed', { action, error: error.message });
+      return this.#json(res, error.code === 'link-invalid' ? 400 : 502, { error: error.message, code: error.code });
     }
   }
 

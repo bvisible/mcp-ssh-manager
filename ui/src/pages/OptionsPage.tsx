@@ -7,7 +7,7 @@
  * one publishes. Showing a stale list would be worse than saying so.
  */
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Bot, Info, KeyRound, Layers, Loader2, Lock, Monitor, Moon, Network, Palette, Pencil, Play, Plus, RefreshCw, Sun, Trash2 } from 'lucide-react';
+import { AlertTriangle, Bot, Info, KeyRound, Layers, Loader2, Lock, Monitor, Moon, Cable, Network, Palette, Pencil, Play, Plus, RefreshCw, Sun, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -21,8 +21,10 @@ import { cn } from '@/lib/utils';
 import { VaultPanel } from '@/components/VaultPanel';
 import { AgentsPanel } from '@/components/AgentsPanel';
 import { UpdatesPanel } from '@/components/UpdatesPanel';
+import { RemoteEnginePanel } from '@/components/RemoteEnginePanel';
 import { AboutPanel } from '@/components/AboutPanel';
 import { useAppUpdate } from '@/stores/appUpdate.store';
+import { useRemoteEngine } from '@/stores/remoteEngine.store';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { inDesktopApp, needsTitleBarRoom } from '@/lib/desktop';
 import { languages, setLanguage, useLocale, type Language, tr } from '@/lib/i18n';
@@ -233,7 +235,9 @@ export function OptionsPage() {
   // Updates exist only in the desktop application; a browser tab has none, and
   // a link to the tab from somewhere else lands on the first one instead.
   const appUpdate = useAppUpdate(s => s.info);
-  const tab = optionsTab === 'updates' && !appUpdate ? 'appearance' : optionsTab;
+  const remote = useRemoteEngine(s => s.info);
+  const missing = (optionsTab === 'updates' && !appUpdate) || (optionsTab === 'remote' && !remote);
+  const tab = missing ? 'appearance' : optionsTab;
   const updateWaiting = appUpdate !== null && ['available', 'downloading', 'ready'].includes(appUpdate.status);
 
   const reload = () => state.options().then(setOptions).catch(() => {});
@@ -288,6 +292,10 @@ export function OptionsPage() {
           <TabsTrigger value="groups" className={TAB}><Layers aria-hidden="true" className={TAB_ICON} />{tr("Groups")}</TabsTrigger>
           <TabsTrigger value="tunnels" className={TAB}><Network aria-hidden="true" className={TAB_ICON} />{tr("Tunnels")}</TabsTrigger>
           <TabsTrigger value="hosts" className={TAB}><KeyRound aria-hidden="true" className={TAB_ICON} />{tr("Known hosts")}</TabsTrigger>
+          {remote && (
+            <TabsTrigger value="remote" className={TAB}><Cable aria-hidden="true" className={TAB_ICON} />{tr("Remote engine")}{remote.status === 'connected' && <span role="img" aria-label={tr("remote engine connected")} className="h-1.5 w-1.5 rounded-full bg-primary" />}
+            </TabsTrigger>
+          )}
           {/* Last on purpose: neither is a setting. */}
           {appUpdate && (
             <TabsTrigger value="updates" className={TAB}><RefreshCw aria-hidden="true" className={TAB_ICON} />{tr("Updates")}{updateWaiting && <span role="img" aria-label={tr("update available")} className="h-1.5 w-1.5 rounded-full bg-primary" />}
@@ -520,6 +528,7 @@ export function OptionsPage() {
           </div>
         </TabsContent>
 
+        <TabsContent value="remote" className="mt-0"><RemoteEnginePanel /></TabsContent>
         <TabsContent value="updates" className="mt-0"><UpdatesPanel /></TabsContent>
 
         <TabsContent value="about" className="mt-0"><AboutPanel engineVersion={options.version} /></TabsContent>

@@ -5,6 +5,21 @@ All notable changes to MCP SSH Manager will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **The desktop application follows an engine on another machine** ([#229](https://github.com/bvisible/mcp-ssh-manager/issues/229)).
+  *Options → Remote engine*: choose the SSH server, paste the link `ssh-manager control` printed there. Its approval
+  requests arrive as notifications here, with the server's name, and its interface opens in its own window. The
+  connection is an SSH forward to the control plane, which still listens on `127.0.0.1` only. It comes back by itself
+  after a drop. The link is kept in memory and never saved. Nothing changes until you connect.
+
+### Fixed
+
+- The Waiting page shows a request raised while its connection to the control plane was down, once it is back. It
+  showed only those announced after that.
+
 ## [4.4.16] - 2026-12-22
 
 **A security fix for `windows` servers that check what runs (`readonly`, `restricted` or approval).** What you may

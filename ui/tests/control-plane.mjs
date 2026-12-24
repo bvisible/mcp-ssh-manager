@@ -97,6 +97,30 @@ function fakeAppUpdates() {
 }
 
 /**
+ * The desktop application's connection to an engine elsewhere, stood in for: it opens no SSH
+ * connection. The link decides the outcome, and "opening" leaves a file behind.
+ */
+function fakeRemoteEngine() {
+  let state = { status: 'disconnected', waiting: 0 };
+  const listeners = new Set();
+  const set = next => { state = next; for (const listener of listeners) listener(state); };
+  return {
+    snapshot: () => state,
+    connect: async ({ server, link }) => {
+      const fail = code => Object.assign(new Error(`fixture: ${code}`), { code });
+      if (!link.startsWith('http://127.0.0.1:')) throw fail('link-invalid');
+      set({ status: 'connecting', server, waiting: 0 });
+      await new Promise(resolve => setTimeout(resolve, 300));
+      if (link.includes('old')) { set({ status: 'disconnected', server, waiting: 0, code: 'link-refused' }); throw fail('link-refused'); }
+      set({ status: 'connected', server, waiting: 2 });
+    },
+    disconnect: () => set({ status: 'disconnected', waiting: 0 }),
+    open: () => fs.writeFileSync(path.join(process.env.HOME, 'remote-opened.flag'), '1'),
+    subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
+  };
+}
+
+/**
  * A shell on this machine, stood in for: it runs nothing, echoes what it is
  * sent so the screen shows it, and appends every write to typed.txt in the
  * test's home, in the order the control plane handed them over.
@@ -125,7 +149,7 @@ const plane = new ControlPlane({
   port: 0,
   auditPaths: [],
   agents: fakeAgents(),
-  ...(process.env.UI_TEST_APP_UPDATES === '1' ? { appUpdates: fakeAppUpdates() } : {}),
+  ...(process.env.UI_TEST_APP_UPDATES === '1' ? { appUpdates: fakeAppUpdates(), remoteEngine: fakeRemoteEngine() } : {}),
   ...(offerDesktop ? { offerDesktop, desktop: fakeDesktop(), handoverMs: 60_000 } : {}),
 });
 if (process.env.UI_TEST_LOCAL_SHELL === '1') plane.setLocalShellProvider(fakeLocalShell());

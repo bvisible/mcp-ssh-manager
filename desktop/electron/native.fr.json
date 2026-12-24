@@ -54,5 +54,7 @@
   "SSH Manager could not start": "SSH Manager n’a pas pu démarrer",
   "The application is missing part of itself. This is a packaging fault, not something you can fix here — please report it with this message.": "Il manque une partie de l’application. Il s’agit d’un défaut d’empaquetage, que vous ne pouvez pas corriger ici — signalez-le avec ce message.",
   "Another copy is already running, or a stale socket is in the way.": "Une autre copie est déjà en cours d’exécution, ou un socket périmé fait obstacle.",
-  "The socket path may be too long for this system, or the port could not be opened.": "Le chemin du socket est peut-être trop long pour ce système, ou le port n’a pas pu être ouvert."
+  "The socket path may be too long for this system, or the port could not be opened.": "Le chemin du socket est peut-être trop long pour ce système, ou le port n’a pas pu être ouvert.",
+  "Remote engine: {{v0}}": "Moteur distant : {{v0}}",
+  "Remote engine: {{v0}} (reconnecting…)": "Moteur distant : {{v0}} (reconnexion…)"
 }

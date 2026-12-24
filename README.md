@@ -235,6 +235,21 @@ The `destructive` list is deliberately short. A prompt that cries wolf gets clic
 
 When a request requires approval, a timeout, unreachable socket or disconnected control plane denies it. If nothing is listening, start `ssh-manager control` or the desktop app before retrying. Servers with approval disabled keep working headlessly.
 
+### Follow an engine on another machine
+
+When the engine runs on a server and you sit elsewhere, the desktop application can follow it over SSH. Its approval requests reach you as notifications on your own machine, and its interface opens in a window of its own, whose title bar names the server.
+
+1. On the server, run `ssh-manager control --port 8722`. It prints a link and keeps running.
+2. On your machine, add that server under *Servers* if it is not there yet.
+3. Open *Options → Remote engine*, choose the server and paste the link.
+
+The control plane still listens on `127.0.0.1` only: nothing is opened on the server's network, and the SSH server has to allow port forwarding. Credentials, configuration and audit logs stay on the server. Your own machine's engine keeps working as before.
+
+- **The link is a key to that engine.** It changes each time `ssh-manager control` starts, and the application keeps it in memory only: paste it again after you restart either side.
+- **When the connection drops**, the application reconnects by itself and shows what was asked meanwhile. A request nobody answers in time is denied, as always.
+- **With Docker**, the control plane's port must be reachable from the server's own `127.0.0.1`. On a Linux host, that is the case with `--network host`. A published port (`-p`) is not enough, because the control plane listens inside the container only.
+- One remote engine at a time.
+
 ### See what it's doing, while it does it
 
 <p align="center">
