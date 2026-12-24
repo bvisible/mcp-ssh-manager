@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import ssh2 from 'ssh2';
+import { ed25519Pair } from './helpers/ssh2-keys.js';
 import { evaluatePolicy } from '../src/policy.js';
 import { powershellQuote } from '../src/shell-quote.js';
 
@@ -76,7 +77,7 @@ await check('powershellQuote doubles every character PowerShell takes for a sing
 await check('through the server: nothing is sent for a refused value, and cwd leaves quoted', async() => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ssm-wq-'));
   const sent = [];
-  const sshd = new ssh2.Server({ hostKeys: [ssh2.utils.generateKeyPairSync('ed25519').private] }, (c) => {
+  const sshd = new ssh2.Server({ hostKeys: [ed25519Pair().private] }, (c) => {
     c.on('error', () => {});
     c.on('authentication', x => x.accept());
     c.on('session', accept => accept().on('exec', (ok, no, { command }) => {

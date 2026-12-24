@@ -10,12 +10,13 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import ssh2 from 'ssh2';
+import { ed25519Pair } from './helpers/ssh2-keys.js';
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ssm-dw-'));
 let sent = [];
 const { STATUS_CODE } = ssh2.utils.sftp;
 
-const sshd = new ssh2.Server({ hostKeys: [ssh2.utils.generateKeyPairSync('ed25519').private] }, (client) => {
+const sshd = new ssh2.Server({ hostKeys: [ed25519Pair().private] }, (client) => {
   client.on('error', () => {});
   client.on('authentication', context => context.accept());
   client.on('session', (acceptSession) => {

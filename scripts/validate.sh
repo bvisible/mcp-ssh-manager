@@ -37,6 +37,18 @@ else
     ERRORS=$((ERRORS + JS_ERRORS))
 fi
 
+# ssh2 returns an ed25519 key it cannot read back about once in a few hundred
+# calls, so a test that draws one directly fails at random (tests/helpers/ssh2-keys.js).
+echo "📋 Checking how the tests generate their keys..."
+RAW_KEYS=$(grep -rlE "utils\.generateKeyPairSync\('ed25519'" tests | grep -v '^tests/helpers/ssh2-keys\.js$')
+if [ -z "$RAW_KEYS" ]; then
+    echo "  ✅ ed25519 test keys come from tests/helpers/ssh2-keys.js"
+else
+    echo "  ❌ use ed25519Pair() from tests/helpers/ssh2-keys.js in:"
+    echo "$RAW_KEYS" | sed 's/^/     /'
+    ERRORS=$((ERRORS + 1))
+fi
+
 # Check for .env in git
 echo "📋 Checking for sensitive files..."
 if git ls-files | grep -q "^\.env$"; then

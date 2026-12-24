@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import ssh2 from 'ssh2';
+import { ed25519Pair } from './helpers/ssh2-keys.js';
 import { buildDeploymentStrategy, describeBackup } from '../src/deploy-helper.js';
 import { powershellQuote } from '../src/shell-quote.js';
 
@@ -91,7 +92,7 @@ const sftpServer = (sftp) => {
   for (const event of ['FSETSTAT', 'SETSTAT']) sftp.on(event, request => sftp.status(request, STATUS_CODE.OK));
   for (const event of ['STAT', 'LSTAT', 'FSTAT']) sftp.on(event, request => sftp.attrs(request, { mode: 0o100644, size: 5, uid: 0, gid: 0, atime: 0, mtime: 0 }));
 };
-const sshd = new ssh2.Server({ hostKeys: [ssh2.utils.generateKeyPairSync('ed25519').private] }, (connection) => {
+const sshd = new ssh2.Server({ hostKeys: [ed25519Pair().private] }, (connection) => {
   connection.on('error', () => {});
   connection.on('authentication', context => context.accept());
   connection.on('session', (acceptSession) => {
