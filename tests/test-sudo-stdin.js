@@ -99,15 +99,18 @@ function testDeploymentStrategyKeepsThePasswordOutOfCommands() {
     permissions: '644'
   });
 
-  const offenders = strategy.steps.filter(step => step.command.includes(SECRET));
+  // The backup's second try, with sudo, is a command like the others.
+  const commands = strategy.steps.flatMap(step => (step.retry ? [step, { type: `${step.type} retry`, ...step.retry }] : [step]));
+
+  const offenders = commands.filter(step => step.command.includes(SECRET));
   assert.deepStrictEqual(offenders.map(s => `${s.type}: ${s.command}`), [],
     'no deployment step may carry the password in its command');
-  ok(`no deployment command contains the password (${strategy.steps.length} steps)`);
+  ok(`no deployment command contains the password (${commands.length} commands)`);
 
   // Every privileged step must instead carry it as stdin, or sudo would block
   // forever waiting for a password that never arrives.
-  const sudoSteps = strategy.steps.filter(step => step.command.includes('sudo'));
-  assert.ok(sudoSteps.length >= 3, `expected copy/chown/chmod to need sudo, got ${sudoSteps.length}`);
+  const sudoSteps = commands.filter(step => step.command.includes('sudo'));
+  assert.ok(sudoSteps.length >= 4, `expected the backup's second try, copy, chown and chmod to need sudo, got ${sudoSteps.length}`);
   for (const step of sudoSteps) {
     assert.strictEqual(step.stdin, `${SECRET}\n`,
       `step "${step.type}" must carry the password as stdin`);
@@ -121,7 +124,7 @@ function testNoPasswordWithoutSudoPassword() {
   // Without a configured password, sudo must stay plain: adding -S with no
   // stdin would make it fail instead of using an existing NOPASSWD rule.
   const strategy = buildDeploymentStrategy('/etc/hosts', { owner: 'root:root' });
-  for (const step of strategy.steps) {
+  for (const step of strategy.steps.flatMap(each => (each.retry ? [each, { type: 'backup retry', ...each.retry }] : [each]))) {
     assert.ok(!step.stdin, `step "${step.type}" must not invent stdin`);
     assert.ok(!step.command.includes('-S'),
       `step "${step.type}" must not use sudo -S without a password, got: ${step.command}`);

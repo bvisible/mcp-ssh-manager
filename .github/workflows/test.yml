@@ -150,6 +150,10 @@ jobs:
         run: npm run test:terminal
         env:
           REQUIRE_INTERFACE: '1'
+      # The engine matrix is Linux: this runs the commands of a deploy in the PowerShell of a real Windows.
+      - name: Deploy commands in Windows PowerShell
+        if: runner.os == 'Windows'
+        run: npm run test:deploybackup
       - name: Install browser
         working-directory: ui
         run: npx playwright install --with-deps chromium

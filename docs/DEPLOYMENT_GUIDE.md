@@ -138,7 +138,14 @@ The deployment tool automatically:
 
 Always enabled by default:
 - Creates timestamped backups before overwriting
-- Format: `original_file.bak.YYYYMMDD_HHMMSS`
+- Format: `original_file.bak.YYYYMMDD_HHMMSS`, next to the original
+- Made as the SSH user, then with sudo when the deploy itself uses sudo and that
+  first try failed. A copy made with sudo keeps the owner and mode of the file.
+
+The reply says what became of it: `✅ backup` with the name of the copy, `ℹ️ backup`
+when there was no file yet, `⚠️ backup` with the reason when no copy could be made.
+The deploy goes on in that last case. `"backup": false` makes no copy: use it in a
+folder where every file is read, such as `/etc/nginx/sites-enabled/`.
 
 ## Troubleshooting
 

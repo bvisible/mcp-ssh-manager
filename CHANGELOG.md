@@ -5,6 +5,29 @@ All notable changes to MCP SSH Manager will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **`ssh_deploy` no longer says `✅ backup` when there is none.** Its first step copies the file that is about to be
+  replaced. When that copy failed, the reply said it had been made, and the file was replaced. It failed for every
+  file the SSH user cannot write next to, so for all of `/etc` with an account that uses `sudo`, and on every
+  Windows server. The copy is now retried with `sudo` when the deploy itself uses it, and made with PowerShell on
+  Windows. The reply names the copy, or says that none was kept and why; the deploy goes on, as before.
+  **What you may notice:** `.bak.<date>` files next to files deployed with `sudo`, as documented. Pass `backup: false`
+  in a folder where every file is read, such as `/etc/nginx/sites-enabled/`.
+- `ssh_deploy` to a Windows server is no longer reported as failed once the file is in place, and removes its
+  temporary file. A Windows server reached by an alias is treated as one
+  ([#231](https://github.com/bvisible/mcp-ssh-manager/issues/231), reported by @austempest, fixed by @abhiishek-sharma
+  in [#232](https://github.com/bvisible/mcp-ssh-manager/pull/232)).
+- `ssh_process_manager` with a `filter` searches every process, not only the 20 busiest, and no longer loses the first
+  match: an idle nginx was answered with an empty list. A command that holds quotes is listed, and `info` gives the
+  right start time for a process older than a day (by @abhiishek-sharma in
+  [#234](https://github.com/bvisible/mcp-ssh-manager/pull/234)).
+- A files backup made with `compress: false` can be restored, those made before included. A damaged compressed one is
+  refused before any file is written (by @abhiishek-sharma in
+  [#235](https://github.com/bvisible/mcp-ssh-manager/pull/235)).
+
 ## [4.5.0] - 2026-12-24
 
 ### Added

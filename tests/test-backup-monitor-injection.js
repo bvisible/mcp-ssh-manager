@@ -108,11 +108,13 @@ function canaryFired(command) {
   return fired;
 }
 
-// ssh_deploy's steps as the handler sends them, temp file substituted.
+// ssh_deploy's steps as the handler sends them, temp file substituted. Each has a shell of its own, as
+// there, so that one that exits does not hide the next. The backup's second try runs without its sudo.
 function deployCommands(remotePath, options = {}, localName = 'app.js') {
   const temp = getTempFilename(localName);
   return buildDeploymentStrategy(remotePath, { backup: true, ...options }).steps
-    .map(step => step.command.replace('{{tempFile}}', () => shellQuote(temp)))
+    .flatMap(step => [step.command, ...(step.retry ? [step.retry.command.replace(/^sudo /, '')] : [])])
+    .map(command => `sh -c ${shellQuote(command.replace('{{tempFile}}', () => shellQuote(temp)))}`)
     .join('\n');
 }
 
@@ -156,6 +158,7 @@ function buildCases(payload) {
     // ssh_deploy: the remote path sat in double quotes, owner and permissions
     // were bare, and the temp name carried the local file name unquoted.
     ['deploy / remotePath', () => deployCommands(path.join(workRoot, payload))],
+    ['deploy / remotePath with sudo', () => deployCommands(path.join(workRoot, payload), { owner: 'nobody' })],
     ['deploy / owner', () => deployCommands(path.join(workRoot, 'f'), { owner: payload })],
     ['deploy / permissions', () => deployCommands(path.join(workRoot, 'f'), { permissions: payload })],
     ['deploy / local file name', () => deployCommands(path.join(workRoot, 'f'), {}, payload)],

@@ -19,6 +19,7 @@ import { ServerConfigManager } from './server-config-manager.js';
 import {
   getTempFilename,
   buildDeploymentStrategy,
+  describeBackup,
   detectDeploymentNeeds
 } from './deploy-helper.js';
 import {
@@ -2483,7 +2484,7 @@ registerToolConditional(
 registerToolConditional(
   'ssh_deploy',
   {
-    description: 'Deploys a list of local files to remote paths on the named server, uploading each to a temporary location first and then moving it into place. Mutates remote state. By default it backs up any existing target file before overwriting; backup can be disabled per call. Options can set owner and permissions, supply a sudo password, and give a shell command to run afterward (restart, for example "sudo systemctl restart nginx"), which runs as written on the server as the SSH user and is shown in full to whoever approves the deploy. On a server with a transferRoot every local file must be inside that folder. Detects sensible owner and permission defaults from the remote path. Runs pre and post deploy hooks. Blocked entirely on servers in readonly or restricted security mode.',
+    description: 'Deploys a list of local files to remote paths on the named server, uploading each to a temporary location first and then moving it into place. Mutates remote state. By default it copies any existing target file before overwriting; the reply names the copy, or says that none was made and why. backup can be disabled per call. Options can set owner and permissions, supply a sudo password, and give a shell command to run afterward (restart, for example "sudo systemctl restart nginx"), which runs as written on the server as the SSH user and is shown in full to whoever approves the deploy. On a server with a transferRoot every local file must be inside that folder. Detects sensible owner and permission defaults from the remote path. Runs pre and post deploy hooks. Blocked entirely on servers in readonly or restricted security mode.',
     inputSchema: {
       server: z.string().describe('Server name or alias'),
       files: z.array(z.object({
@@ -2538,19 +2539,25 @@ registerToolConditional(
         results.push(`✅ Uploaded ${path.basename(file.local)} to temp location`);
 
         // Execute deployment strategy
+        // step.stdin carries the sudo password for steps that need it, so it
+        // never reaches the remote command line (issue #34).
+        const run = ({ command, stdin }) => execCommandWithTimeout(
+          ssh,
+          command.replace('{{tempFile}}', () => shellQuote(tempFile)),
+          { platform: serverConfig.platform, stdin: stdin ?? null },
+          15000
+        );
         for (const step of strategy.steps) {
-          const command = step.command.replace('{{tempFile}}', () => shellQuote(tempFile));
+          let result = await run(step);
 
-          // step.stdin carries the sudo password for steps that need it, so it
-          // never reaches the remote command line (issue #34).
-          const result = await execCommandWithTimeout(
-            ssh,
-            command,
-            { platform: serverConfig.platform, stdin: step.stdin ?? null },
-            15000
-          );
+          // A backup that failed does not stop the deploy, but it is said.
+          if (step.type === 'backup') {
+            if (result.code !== 0 && step.retry) result = await run(step.retry);
+            results.push(describeBackup(file.remote, result));
+            continue;
+          }
 
-          if (result.code !== 0 && step.type !== 'backup') {
+          if (result.code !== 0) {
             throw new Error(`${step.type} failed: ${result.stderr}`);
           }
 

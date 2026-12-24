@@ -1,6 +1,6 @@
 import path from 'path';
 import crypto from 'crypto';
-import { shellQuote, positional } from './shell-quote.js';
+import { shellQuote, powershellQuote, positional } from './shell-quote.js';
 
 /**
  * Deploy helper functions for secure file deployment
@@ -18,6 +18,42 @@ export function getTempFilename(originalName) {
   const ext = safe(path.extname(originalName));
   const base = safe(path.basename(originalName, path.extname(originalName)));
   return `/tmp/${base}_${timestamp}_${random}${ext}`;
+}
+
+// A copy of the file in place, next to it. Each command prints the name of the copy it made, prints nothing
+// when there was no file, and fails when the copy could not be made or the folder cannot be looked into.
+const COPY_NAME = '.bak.$(date +%Y%m%d_%H%M%S)';
+
+function backupCommand(remotePath, platform) {
+  if (platform === 'windows') {
+    return `$file = ${powershellQuote(remotePath)}; if (Test-Path -LiteralPath $file -PathType Leaf) { ` +
+      '$copy = $file + \'.bak.\' + (Get-Date -Format \'yyyyMMdd_HHmmss\'); ' +
+      'Copy-Item -LiteralPath $file -Destination $copy -ErrorAction Stop; [Console]::Out.WriteLine($copy) }';
+  }
+  const target = shellQuote(remotePath);
+  return `if [ -f ${target} ]; then copy=${target}${COPY_NAME}; ` +
+    'if cp ' + target + ' "$copy"; then printf \'%s\\n\' "$copy"; else rm -f "$copy"; exit 1; fi; ' +
+    `else [ -x ${shellQuote(path.posix.dirname(remotePath))} ]; fi`;
+}
+
+// The same with sudo, for a folder the account cannot write in. The copy keeps the owner and mode of the file.
+const SUDO_BACKUP_SCRIPT = `if [ -f "$1" ]; then copy=$1${COPY_NAME}; ` +
+  'if cp -p "$1" "$copy"; then printf \'%s\\n\' "$copy"; else rm -f "$copy"; exit 1; fi; fi';
+
+/**
+ * What a deploy says about its backup step: the copy that was made, or that there is none and why.
+ * @param {string} remotePath
+ * @param {{ code: number|null, stdout: string, stderr: string }} result
+ * @returns {string}
+ */
+export function describeBackup(remotePath, { code, stdout, stderr }) {
+  if (code !== 0) {
+    const reason = String(stderr || '').replace(/\s+/g, ' ').trim().slice(0, 300) || `exit code ${code}`;
+    return `⚠️ backup: no copy of ${remotePath} was kept (${reason})`;
+  }
+  // By its start: a login file may print lines of its own.
+  const copy = String(stdout || '').split(/\r?\n/).find(line => line.startsWith(`${remotePath}.bak.`));
+  return copy ? `✅ backup: ${remotePath} → ${copy}` : `ℹ️ backup: no file at ${remotePath} yet, nothing to copy`;
 }
 
 /**
@@ -40,17 +76,10 @@ export function buildDeploymentStrategy(remotePath, options = {}) {
 
   // Every value below reaches the remote shell. Up to 3.8.5 the path sat in
   // double quotes, where $(…) still runs, and owner and permissions were bare.
-  const target = shellQuote(positional(remotePath, 'remotePath'));
+  const quote = platform === 'windows' ? powershellQuote : shellQuote;
+  const target = quote(positional(remotePath, 'remotePath'));
 
-  // Step 1: Backup existing file if requested
-  if (backup) {
-    strategy.steps.push({
-      type: 'backup',
-      command: `if [ -f ${target} ]; then cp ${target} ${target}.bak.$(date +%Y%m%d_%H%M%S); fi`
-    });
-  }
-
-  // Step 2: Determine if we need sudo
+  // Step 1: Determine if we need sudo
   const needsSudo = remotePath.startsWith('/etc/') ||
                     remotePath.startsWith('/var/') ||
                     remotePath.startsWith('/usr/') ||
@@ -66,6 +95,18 @@ export function buildDeploymentStrategy(remotePath, options = {}) {
   // See the ssh_execute_sudo handler for what -S -k -p '' each do.
   const sudoPrefix = sudoPassword ? 'sudo -S -k -p \'\' ' : 'sudo ';
   const withSudoStdin = (step) => (sudoPassword ? { ...step, stdin: `${sudoPassword}\n` } : step);
+
+  // Step 2: Backup existing file if requested. `retry` is run if `command` failed: the account first, as
+  // always, then sudo where the deploy uses it. Every file of /etc went without a backup before that.
+  if (backup) {
+    strategy.steps.push({
+      type: 'backup',
+      command: backupCommand(remotePath, platform),
+      ...(needsSudo && platform !== 'windows' && {
+        retry: withSudoStdin({ command: `${sudoPrefix}sh -c ${shellQuote(SUDO_BACKUP_SCRIPT)} sh ${target}` })
+      })
+    });
+  }
 
   // Step 3: Copy from temp to final location
   const copyCmd = needsSudo ?
@@ -84,7 +125,7 @@ export function buildDeploymentStrategy(remotePath, options = {}) {
   if (owner) {
     strategy.steps.push(withSudoStdin({
       type: 'chown',
-      command: `${sudoPrefix}chown -- ${shellQuote(owner)} ${target}`
+      command: `${sudoPrefix}chown -- ${quote(owner)} ${target}`
     }));
   }
 
@@ -92,7 +133,7 @@ export function buildDeploymentStrategy(remotePath, options = {}) {
   if (permissions) {
     strategy.steps.push(withSudoStdin({
       type: 'chmod',
-      command: `${sudoPrefix}chmod -- ${shellQuote(permissions)} ${target}`
+      command: `${sudoPrefix}chmod -- ${quote(permissions)} ${target}`
     }));
   }
 
