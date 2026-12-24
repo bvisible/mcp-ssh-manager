@@ -25,7 +25,7 @@ import ssh2 from 'ssh2';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { buildMySQLDumpCommand as dbMysqlDump, buildPostgreSQLDumpCommand as dbPgDump, buildMySQLImportCommand, buildPostgreSQLImportCommand, buildMongoDBDumpCommand as dbMongoDump } from '../src/database-manager.js';
-import { buildMySQLDumpCommand, buildPostgreSQLDumpCommand, buildMongoDBDumpCommand, buildRestoreCommand, backupExtension } from '../src/backup-manager.js';
+import { buildMySQLDumpCommand, buildPostgreSQLDumpCommand, buildMongoDBDumpCommand, buildFilesBackupCommand, buildRestoreCommand, backupExtension } from '../src/backup-manager.js';
 import { guardedDump, guardedFeed, mongoArchivePath } from '../src/dump-guard.js';
 
 if (process.platform === 'win32') {
@@ -131,6 +131,38 @@ ok(`all four dump builders fail when the dump fails, keep the dump's message, le
   ok('a truncated archive is refused before the database program starts, a whole one arrives whole, a plain dump under a .gz name still restores');
 }
 
+// ── files: a restore reads what the backup wrote, and starts on nothing less ─
+{
+  const source = path.join(work, 'files source');
+  fs.mkdirSync(source);
+  fs.writeFileSync(path.join(source, 'first'), 'x');
+  fs.writeFileSync(path.join(source, 'second'), crypto.randomBytes(200000).toString('hex'));
+  const target = path.join(work, 'files target');
+  const restore = (shell, file) => {
+    fs.rmSync(target, { recursive: true, force: true });
+    fs.mkdirSync(target);
+    return run(shell, buildRestoreCommand('files', file, { targetPath: target }));
+  };
+  for (const compress of [true, false]) {
+    const file = path.join(work, `files ${compress}${backupExtension('files', compress)}`);
+    assert.equal(run('sh', buildFilesBackupCommand({ paths: [source], outputFile: file, compress })).status, 0);
+    for (const shell of shells) {
+      const restored = restore(shell, file);
+      assert.equal(restored.status, 0, `compress: ${compress} under ${shell}: ${restored.stderr}`);
+      assert.deepEqual(fs.readdirSync(path.join(target, source)).sort(), ['first', 'second']);
+    }
+    if (compress) {
+      const cut = path.join(work, 'files cut.gz');
+      fs.writeFileSync(cut, fs.readFileSync(file).subarray(0, Math.floor(fs.statSync(file).size / 2)));
+      for (const shell of shells) {
+        assert.notEqual(restore(shell, cut).status, 0, `under ${shell}: a truncated archive was restored`);
+        assert.deepEqual(fs.readdirSync(target), [], `under ${shell}: files were written from a truncated archive`);
+      }
+    }
+  }
+  ok('a files backup restores whether it was compressed or not, and a truncated one writes nothing');
+}
+
 // ── MongoDB: one archive path for the dump, the size, the record and the restore ─
 {
   assert.equal(mongoArchivePath('/b/x'), '/b/x.tar.gz');
@@ -219,6 +251,15 @@ try {
   assert.equal(restored.isError, undefined, text(restored));
   assert.match(fs.readFileSync(path.join(work, 'mongorestore-listing'), 'utf8'), /shop/, 'mongorestore was given the extracted dump');
   ok('a MongoDB backup is created, measured and restored under one path');
+
+  const plain = JSON.parse(text(await call('ssh_backup_create', { type: 'files', name: 'conf', paths: [envFile], compress: false, backupDir: backups })));
+  assert.equal(plain.success, true, JSON.stringify(plain));
+  const plainTarget = path.join(scratch, 'plain-restore');
+  fs.mkdirSync(plainTarget);
+  const plainRestored = await call('ssh_backup_restore', { backupId: plain.backup_id, backupDir: backups, targetPath: plainTarget });
+  assert.equal(plainRestored.isError, undefined, text(plainRestored));
+  assert.ok(fs.existsSync(path.join(plainTarget, envFile)));
+  ok('a files backup made with compress: false can be restored');
 
   const missing = await call('ssh_backup_restore', { backupId: created.backup_id, backupDir: backups });
   fs.rmSync(path.join(backups, archive));
