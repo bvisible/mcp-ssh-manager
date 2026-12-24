@@ -23,6 +23,10 @@
 //   * a random token is required on every request,
 //   * the Host header must be a loopback literal, which blocks DNS rebinding,
 //   * the listener binds 127.0.0.1 explicitly, never 0.0.0.0.
+//
+// An application paired with this engine (engine-pairing.js) gets a token of its
+// own by signing a challenge. Those two requests are the only ones taken without
+// a token, and removing the application ends every token it was given.
 
 import crypto from 'crypto';
 import fs from 'fs';
@@ -50,8 +54,14 @@ import { listGroups, getGroup, createGroup, updateGroup, deleteGroup, executeOnG
 import { readPublishedTunnels } from './tunnel-manager.js';
 import { desktopStatus, installDesktop, openDesktop, desktopRunning, engineVersion, RELEASES_PAGE } from './desktop-install.js';
 import { agentContext, agentsStatus, useEngine } from './agent-clients.js';
+import { PairedApps } from './engine-pairing.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+/** How often the list of paired applications is read again, for one removed from the command line. */
+const PAIRING_CHECK_MS = 2000;
+/** Tokens a paired application may hold at once: one per launch of it, the oldest given up first. */
+const MAX_SESSIONS = 10;
 
 /** Host headers accepted. Anything else is a rebinding attempt or a mistake. */
 const ALLOWED_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -291,8 +301,10 @@ const HANDOVER_MS = 4000;
  *
  * @typedef {Object} RemoteEngineHooks - An engine on another machine (src/remote-engine.js)
  * @property {() => import('./remote-engine.js').RemoteEngineSnapshot} snapshot
- * @property {(request: {server: string, link: string}) => Promise<unknown>} connect
+ * @property {(request: {server: string, link: string, remember: boolean}) => Promise<unknown>} connect
  * @property {() => void} disconnect
+ * @property {() => Promise<unknown>} [resume] - Follows the engine this application is paired with
+ * @property {() => Promise<unknown>} [forget] - Ends that pairing
  * @property {() => void} open - Shows that engine's own window
  * @property {(listener: (snapshot: import('./remote-engine.js').RemoteEngineSnapshot) => void) => (() => void)} subscribe
  */
@@ -382,6 +394,15 @@ export class ControlPlane {
     /** @type {string|null} The tokenised URL, once the server is listening. */
     this.url = null;
     this.token = crypto.randomBytes(24).toString('hex');
+    /** Whether the port was asked for: one the system chose is another one at the next start. */
+    this.fixedPort = port !== 0;
+    this.pairedApps = new PairedApps();
+    /** @type {Map<string, string>} Tokens given to paired applications, and to which. */
+    this.sessions = new Map();
+    /** @type {Map<import('net').Socket, string>} Their open connections. */
+    this.sessionSockets = new Map();
+    /** @type {NodeJS.Timeout|null} */
+    this.pairingTimer = null;
 
     /** @type {Map<string, PendingRequest>} */
     this.pending = new Map();
@@ -503,6 +524,8 @@ export class ControlPlane {
     if (this.stopAppUpdates) this.stopAppUpdates();
     if (this.stopRemoteEngine) this.stopRemoteEngine();
     if (this.auditTimer) clearInterval(this.auditTimer);
+    if (this.pairingTimer) clearInterval(this.pairingTimer);
+    this.sessions.clear();
     for (const response of this.subscribers) response.end();
     this.subscribers.clear();
 
@@ -692,17 +715,24 @@ export class ControlPlane {
       return;
     }
 
+    // Where nothing was ever paired, these two answer like any other request without a token.
+    if (req.method === 'POST' && ['/api/pairings/challenge', '/api/pairings/session'].includes(url.pathname) && this.pairedApps.used) {
+      return this.#readJsonBody(req, res, payload => (url.pathname === '/api/pairings/session'
+        ? this.#openSession(payload, res)
+        : this.#challenge(payload, res)), 4096);
+    }
+
     const token = url.searchParams.get('token') || req.headers['x-control-token'];
-    if (typeof token !== 'string' || !this.#tokenMatches(token)) {
+    if (typeof token !== 'string' || !this.#tokenMatches(token, req.socket)) {
       res.writeHead(401, { 'content-type': 'text/plain' });
       res.end('Missing or invalid token\n');
       return;
     }
 
-    if (req.method === 'GET' && url.pathname === '/') return this.#serveApp(res);
+    if (req.method === 'GET' && url.pathname === '/') return this.#serveApp(res, token);
     if (req.method === 'GET' && url.pathname === '/legacy') return this.#serveUi(res);
     if (req.method === 'GET' && (url.pathname === '/app.js' || url.pathname === '/app.css'
-      || url.pathname.startsWith('/assets/'))) return this.#serveAppAsset(url.pathname, res);
+      || url.pathname.startsWith('/assets/'))) return this.#serveAppAsset(url.pathname, res, token);
     if (req.method === 'GET' && url.pathname === '/api/state') return this.#serveState(res);
     if (req.method === 'GET' && url.pathname === '/api/events') return this.#serveEvents(res);
     if (req.method === 'POST' && url.pathname === '/api/decide') return this.#handleDecision(req, res);
@@ -761,12 +791,18 @@ export class ControlPlane {
         if (action === 'check' || action === 'download' || action === 'install') return this.#appUpdateAction(action, res);
       }
     }
+    // The applications that follow this engine from another machine, and may again after a restart.
+    if (url.pathname === '/api/pairings') {
+      if (req.method === 'GET') return this.#json(res, 200, { pairings: this.#pairings() });
+      if (req.method === 'POST') return this.#readJsonBody(req, res, payload => this.#pair(payload, res), 4096);
+      if (req.method === 'DELETE') return this.#unpair(url.searchParams.get('id'), res);
+    }
     // An engine on another machine, followed by the desktop application. 404 outside it.
     if (this.remoteEngine && url.pathname.startsWith('/api/remote-engine')) {
       if (req.method === 'GET' && url.pathname === '/api/remote-engine') return this.#json(res, 200, this.remoteEngine.snapshot());
       if (req.method === 'POST') {
         const action = url.pathname.slice('/api/remote-engine/'.length);
-        if (action === 'connect' || action === 'disconnect' || action === 'open') {
+        if (['connect', 'disconnect', 'open', 'resume', 'forget'].includes(action)) {
           return this.#readJsonBody(req, res, payload => this.#remoteEngineAction(action, payload, res));
         }
       }
@@ -859,13 +895,108 @@ export class ControlPlane {
    * Constant-time token comparison, so a caller cannot learn the token one
    * character at a time from response timings.
    * @param {string} candidate - Token supplied by the caller
+   * @param {import('net').Socket} socket - Its connection, closed with the pairing it belongs to
    * @returns {boolean} True on match
    */
-  #tokenMatches(candidate) {
-    const expected = Buffer.from(this.token);
+  #tokenMatches(candidate, socket) {
     const actual = Buffer.from(candidate);
-    if (expected.length !== actual.length) return false;
-    return crypto.timingSafeEqual(expected, actual);
+    /** @param {string} token */
+    const matches = token => {
+      const expected = Buffer.from(token);
+      return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+    };
+    if (matches(this.token)) return true;
+    for (const [token, id] of this.sessions) {
+      if (!matches(token)) continue;
+      const was = this.#following(id);
+      if (!this.sessionSockets.has(socket)) {
+        socket.once('close', () => {
+          this.sessionSockets.delete(socket);
+          if (!this.#following(id)) this.#broadcast({ type: 'pairings' });
+        });
+      }
+      this.sessionSockets.set(socket, id);
+      if (!was) this.#broadcast({ type: 'pairings' });
+      return true;
+    }
+    return false;
+  }
+
+  /** @param {string} id - Whether that application has a connection open */
+  #following(id) {
+    return [...this.sessionSockets.values()].includes(id);
+  }
+
+  /** The paired applications as a page shows them: never a key. */
+  #pairings() {
+    return this.pairedApps.list().map(({ id, name, pairedAt }) => ({ id, name, pairedAt, connected: this.#following(id) }));
+  }
+
+  /**
+   * @param {any} payload
+   * @param {import('http').ServerResponse} res - Response
+   */
+  #pair(payload, res) {
+    try {
+      const { id, name, engineKey } = this.pairedApps.add(payload);
+      logger.info('An application was paired with this engine', { id, name });
+      this.#broadcast({ type: 'pairings' });
+      return this.#json(res, 200, { id, engineKey, port: this.port, fixedPort: this.fixedPort });
+    } catch (error) {
+      return this.#json(res, 400, { error: error.message });
+    }
+  }
+
+  /**
+   * @param {string|null} id
+   * @param {import('http').ServerResponse} res - Response
+   */
+  #unpair(id, res) {
+    let removed;
+    try { removed = Boolean(id) && this.pairedApps.remove(/** @type {string} */ (id)); } catch (error) {
+      return this.#json(res, 500, { error: error.message });
+    }
+    if (!removed) return this.#json(res, 404, { error: 'No such application' });
+    logger.info('An application is no longer paired with this engine', { id });
+    // Once answered: the application may be the one asking, on one of the connections to close.
+    res.once('finish', () => this.#endRemovedSessions());
+    return this.#json(res, 200, { ok: true });
+  }
+
+  /**
+   * What a paired application has to sign, with the proof that this engine is the one it knows.
+   * @param {any} payload
+   * @param {import('http').ServerResponse} res - Response
+   */
+  #challenge(payload, res) {
+    const answer = this.pairedApps.challenge(payload, this.port);
+    return answer ? this.#json(res, 200, answer) : this.#json(res, 401, { error: 'Not paired with this engine' });
+  }
+
+  /**
+   * A token for a paired application, against a challenge it signed.
+   * @param {any} payload
+   * @param {import('http').ServerResponse} res - Response
+   */
+  #openSession(payload, res) {
+    const id = this.pairedApps.verify(payload, this.port);
+    if (!id) return this.#json(res, 401, { error: 'Not paired with this engine' });
+    const token = crypto.randomBytes(24).toString('hex');
+    this.sessions.set(token, id);
+    const held = [...this.sessions].filter(([, owner]) => owner === id);
+    for (const [old] of held.slice(0, -MAX_SESSIONS)) this.sessions.delete(old);
+    this.pairingTimer ??= setInterval(() => this.#endRemovedSessions(), PAIRING_CHECK_MS).unref();
+    return this.#json(res, 200, { token });
+  }
+
+  /** End the tokens and the connections of applications that are no longer paired. */
+  #endRemovedSessions() {
+    if (!this.sessions.size && !this.sessionSockets.size) return;
+    const paired = new Set(this.pairedApps.list().map(app => app.id));
+    let ended = false;
+    for (const [token, id] of this.sessions) if (!paired.has(id)) ended = this.sessions.delete(token);
+    for (const [socket, id] of this.sessionSockets) if (!paired.has(id)) socket.destroy();
+    if (ended) this.#broadcast({ type: 'pairings' });
   }
 
   /**
@@ -1645,8 +1776,9 @@ export class ControlPlane {
    * run rather than showing a blank screen.
    *
    * @param {import('http').ServerResponse} res - Response
+   * @param {string} token - The one the page was asked with, which its files are asked with too
    */
-  #serveApp(res) {
+  #serveApp(res, token) {
     const index = path.join(APP_DIR, 'index.html');
     if (!fs.existsSync(index)) return this.#serveUi(res);
     try {
@@ -1654,7 +1786,7 @@ export class ControlPlane {
       // them for the same reason it does on the vendored files — a <script>
       // tag cannot authenticate itself.
       const html = fs.readFileSync(index, 'utf8')
-        .replace(/(src|href)="\.?\/(app\.(?:js|css))"/g, (_, attr, file) => `${attr}="/${file}?token=${this.token}"`);
+        .replace(/(src|href)="\.?\/(app\.(?:js|css))"/g, (_, attr, file) => `${attr}="/${file}?token=${token}"`);
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
         'cache-control': 'no-store',
@@ -1676,8 +1808,9 @@ export class ControlPlane {
    *
    * @param {string} pathname - Requested path
    * @param {import('http').ServerResponse} res - Response
+   * @param {string} token - The one it was asked with
    */
-  #serveAppAsset(pathname, res) {
+  #serveAppAsset(pathname, res, token) {
     const types = {
       '.js': 'text/javascript', '.css': 'text/css', '.ttf': 'font/ttf',
       '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png',
@@ -1698,7 +1831,7 @@ export class ControlPlane {
       if (type === 'text/css') {
         body = Buffer.from(
           body.toString('utf8').replace(/url\(([^)"']*\/assets\/[^)"']+)\)/g,
-            (_, asset) => `url(${asset}?token=${this.token})`)
+            (_, asset) => `url(${asset}?token=${token})`)
         );
       }
       res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' });
@@ -2402,11 +2535,12 @@ export class ControlPlane {
   }
 
   /**
-   * Connect to an engine on another machine, leave it, or show its window. The
-   * answer never holds the link: it is a key to that engine.
+   * Connect to an engine on another machine, leave it, or show its window; follow
+   * the one this application is paired with, or end that. The answer never holds
+   * the link: it is a key to that engine.
    *
-   * @param {'connect'|'disconnect'|'open'} action
-   * @param {any} payload - For connect: `{ server, link }`
+   * @param {string} action - connect, disconnect, open, resume or forget
+   * @param {any} payload - For connect: `{ server, link, remember }`
    * @param {import('http').ServerResponse} res - Response
    */
   async #remoteEngineAction(action, payload, res) {
@@ -2416,9 +2550,12 @@ export class ControlPlane {
         if (typeof payload?.server !== 'string' || typeof payload?.link !== 'string') {
           return this.#json(res, 400, { error: 'Expected { server, link }' });
         }
-        await remote.connect({ server: payload.server, link: payload.link });
+        await remote.connect({ server: payload.server, link: payload.link, remember: payload.remember === true });
       } else if (action === 'disconnect') {
         remote.disconnect();
+      } else if (action === 'resume' || action === 'forget') {
+        if (!remote.snapshot().paired) return this.#json(res, 409, { error: 'Not paired with a remote engine' });
+        await remote[action]?.();
       } else {
         if (!['connected', 'reconnecting'].includes(remote.snapshot().status)) {
           return this.#json(res, 409, { error: 'Not connected to a remote engine' });

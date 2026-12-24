@@ -247,9 +247,11 @@ When the engine runs on a server and you sit elsewhere, the desktop application 
 
 The control plane still listens on `127.0.0.1` only: nothing is opened on the server's network, and the SSH server has to allow port forwarding. Credentials, configuration and audit logs stay on the server. Your own machine's engine keeps working as before.
 
-- **The link is a key to that engine.** It changes each time `ssh-manager control` starts, and the application keeps it in memory only: paste it again after you restart either side.
+- **The link is a key to that engine.** It changes each time `ssh-manager control` starts, and the application keeps it in memory only: paste it again after you restart either side, unless you pair them.
+- **To connect once and for all**, tick *Pair this application with the engine* before you connect. The application then finds the engine again by itself after a restart on either side. No link is kept: the engine stores a public key in its folder, `~/.ssh-manager`, and the application keeps the private one, encrypted like the passwords of its vault. The engine also proves that it is the one you paired, before anything is sent to it or shown from it. Its own key for that is in the same folder, unencrypted: whoever reads it could pass for the engine, but could not approve anything on it. The engine has to start on the same port each time, hence `--port` in step 1.
+- **To end a pairing**, choose *Forget this engine* in the application, or remove the application on the server: in *Options → Remote engine* of its own interface, or with `ssh-manager control --paired`, which lists the paired applications, and `ssh-manager control --unpair <id>`. It is cut off within seconds, and needs a link to come back. If that machine is lost or stolen, restart the engine too: the link it was paired with works until then.
 - **When the connection drops**, the application reconnects by itself and shows what was asked meanwhile. A request nobody answers in time is denied, as always.
-- **With Docker**, the control plane's port must be reachable from the server's own `127.0.0.1`. On a Linux host, that is the case with `--network host`. A published port (`-p`) is not enough, because the control plane listens inside the container only.
+- **With Docker**, the control plane's port must be reachable from the server's own `127.0.0.1`. On a Linux host, that is the case with `--network host`. A published port (`-p`) is not enough, because the control plane listens inside the container only. A pairing lasts as long as the container's `~/.ssh-manager` folder: keep it on a volume.
 - One remote engine at a time.
 
 ### See what it's doing, while it does it

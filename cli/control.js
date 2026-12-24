@@ -3,9 +3,14 @@
 //
 // Starts the approval socket the engine talks to and a local page to watch and
 // decide on. Runs in the foreground until Ctrl-C.
+//
+//   --port <n>          listen on this port, the same one at each start
+//   --paired            list the applications paired with this engine, and stop there
+//   --unpair <id|all>   remove one of them, or all; a running engine follows within seconds
 
 import { ControlPlane } from '../src/control-plane.js';
 import { defaultSocketPath } from '../src/approval.js';
+import { PairedApps } from '../src/engine-pairing.js';
 import { ConfigLoader } from '../src/config-loader.js';
 import { desktopStatus } from '../src/desktop-install.js';
 import { GREEN, YELLOW, DIM, BOLD, RESET } from './style.js';
@@ -24,8 +29,44 @@ async function discoverAuditPaths() {
   }
 }
 
+/** @param {import('../src/engine-pairing.js').PairedApp} app */
+const describe = app => `${app.id}  ${app.name}  ${DIM}since ${String(app.pairedAt).slice(0, 10)}${RESET}`;
+
+/**
+ * The applications that may follow this engine without its link.
+ * @param {string[]} args - `--paired`, or `--unpair <id|all>`
+ */
+function managePairings(args) {
+  const paired = new PairedApps();
+  const at = args.indexOf('--unpair');
+  /** @type {import('../src/engine-pairing.js').PairedApp[]} */
+  let apps;
+  try { apps = paired.readOrFail()?.apps ?? []; } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+    return;
+  }
+  if (at < 0) {
+    console.log(apps.length ? apps.map(describe).join('\n') : 'No application is paired with this engine.');
+    return;
+  }
+  const asked = args[at + 1];
+  const gone = apps.filter(app => asked === 'all' || app.id === asked);
+  if (!gone.length && asked !== 'all') {
+    console.error(asked ? `No application is paired under "${asked}": see ssh-manager control --paired` : 'Which one? ssh-manager control --unpair <id|all>');
+    process.exitCode = 1;
+    return;
+  }
+  for (const app of gone) {
+    paired.remove(app.id);
+    console.log(`Removed: ${describe(app)}`);
+  }
+  console.log('It needs a link to follow this engine again. If that machine is lost or stolen, restart the\nengine too: the link it was paired with works until then.');
+}
+
 async function main() {
   const args = process.argv.slice(2);
+  if (args.includes('--paired') || args.includes('--unpair')) return managePairings(args);
   const portFlag = args.indexOf('--port');
   const port = portFlag >= 0 ? Number(args[portFlag + 1]) : 0;
 
@@ -63,6 +104,11 @@ SSH Manager application, to follow this engine (Options, Remote engine).
 Servers configured to require approval in the vault pause here for a decision.
 Run this process while using approval; stop it with Ctrl-C.${RESET}
 `);
+
+  const paired = new PairedApps().list();
+  if (paired.length) {
+    console.log(`Paired applications, which need no link:\n  ${paired.map(describe).join('\n  ')}\n${DIM}Remove one: ssh-manager control --unpair <id>${RESET}\n`);
+  }
 
   if (offerDesktop) {
     const app = desktopStatus();

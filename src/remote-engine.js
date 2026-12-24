@@ -9,9 +9,17 @@
  * This file holds the connection and the list of requests waiting over there; drawing the window
  * and raising notifications is the application's part (desktop/electron/main.js). The token is a
  * key to that engine: it is kept in memory, never written, and never part of `snapshot()`.
+ *
+ * The link serves one run of the engine. When the person asks for more than that, the application
+ * is paired with the engine (engine-pairing.js): it then signs for a token by itself, after either
+ * of them restarted. Before each connection the engine proves it is the one paired: until then
+ * nothing is sent to that port or shown from it, and an open window reaches nothing.
  */
+import crypto from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
+import os from 'node:os';
+import { REFUSED, pairingKeys, provesEngine, signChallenge } from './engine-pairing.js';
 import { listenOrReject } from './tunnel-manager.js';
 import { connectServer } from './ssh-connection.js';
 import { logger } from './logger.js';
@@ -25,25 +33,35 @@ const REQUEST_TIMEOUT_MS = 15000;
 const READ_TIMEOUT_MS = 60000;
 /** A list of waiting requests and a timeline: far below this, unless it is not a control plane. */
 const MAX_STATE_BYTES = 32 * 1024 * 1024;
+/** Any other answer: a challenge, a token, an error. */
+const MAX_ANSWER_BYTES = 64 * 1024;
 /** How many waiting requests are kept, and how long their words may be. */
 const MAX_WAITING = 200;
+const TOKEN = /^[0-9a-f]{32,128}$/i;
 /** What trying again cannot repair: a person has to do something first. */
-const FINAL = new Set(['link-refused', 'ssh-refused']);
+const FINAL = new Set(['link-refused', 'pairing-refused', 'pairing-locked', 'ssh-refused']);
 
 /**
- * @typedef {'link-invalid'|'link-refused'|'ssh-refused'|'ssh-failed'|'engine-unreachable'} RemoteEngineCode
+ * @typedef {'link-invalid'|'link-refused'|'ssh-refused'|'ssh-failed'|'engine-unreachable'
+ *   |'pairing-refused'|'pairing-mismatch'|'pairing-locked'|'pairing-unsupported'|'pairing-failed'|'pairing-left'} RemoteEngineCode
  *
  * @typedef {Object} RemoteEngineSnapshot
  * @property {'disconnected'|'connecting'|'connected'|'reconnecting'} status
  * @property {string} [server] - The SSH server the engine is reached through
  * @property {number} waiting - Requests waiting for a decision over there
- * @property {RemoteEngineCode} [code] - Why it is not connected, when that is not a choice
+ * @property {RemoteEngineCode} [code] - Why it is not connected, when that is not a choice, or
+ *   what became of a pairing that was asked for or ended
  * @property {string} [error] - The same, in the words of whatever failed
+ * @property {{server: string, port: number, fixedPort: boolean}} [paired] - The engine this
+ *   application is paired with; `fixedPort` false when it will come back on another port
  *
  * @typedef {Object} Session
  * @property {string} server
  * @property {number} port - The control plane's port, on the SSH host
- * @property {string} token
+ * @property {string|null} token - Null until a paired application has signed for one
+ * @property {boolean} remember - Pair with this engine once connected
+ * @property {(import('./engine-pairing.js').PairingRecord & {privateKey: string})|null} pairing
+ * @property {{code: RemoteEngineCode, error: string}|null} notice - Said once connected
  * @property {net.Server|null} listener
  * @property {Set<net.Socket>} sockets
  * @property {any} ssh
@@ -81,9 +99,10 @@ function described(request) {
 /**
  * @param {RemoteEngineCode} code
  * @param {string} message
+ * @param {number} [status] - What the engine answered, when it did
  */
-function failure(code, message) {
-  return Object.assign(new Error(message), { code });
+function failure(code, message, status) {
+  return Object.assign(new Error(message), { code, status });
 }
 
 /**
@@ -104,7 +123,7 @@ export function parseEngineLink(link) {
   const token = url.searchParams.get('token') ?? '';
   const port = Number(url.port);
   if (url.protocol !== 'http:' || !LINK_HOSTS.has(url.hostname) || url.username || url.password
-    || !port || !/^[0-9a-f]{32,128}$/i.test(token)) throw invalid();
+    || !port || !TOKEN.test(token)) throw invalid();
   return { port, token };
 }
 
@@ -112,11 +131,15 @@ export class RemoteEngine {
   /**
    * @param {Object} options
    * @param {() => Record<string, any>} options.loadServers - The configured servers, read at each attempt
+   * @param {import('./engine-pairing.js').PairingFile|null} [options.pairing] - Where a pairing is kept
    * @param {number[]} [options.retryMs]
    * @param {number} [options.readMs]
    */
-  constructor({ loadServers, retryMs = RETRY_MS, readMs = READ_TIMEOUT_MS }) {
+  constructor({ loadServers, pairing = null, retryMs = RETRY_MS, readMs = READ_TIMEOUT_MS }) {
     this.loadServers = loadServers;
+    this.pairing = pairing;
+    /** What is on the disk, for a snapshot that is asked for every second. */
+    this.record = pairing?.read() ?? null;
     this.retryMs = retryMs;
     this.readMs = readMs;
     /** @type {Set<(snapshot: RemoteEngineSnapshot) => void>} */
@@ -131,7 +154,17 @@ export class RemoteEngine {
 
   /** @returns {RemoteEngineSnapshot} */
   snapshot() {
-    return { ...this.state, waiting: this.pending.length };
+    const { record } = this;
+    return {
+      ...this.state,
+      waiting: this.pending.length,
+      ...(record && { paired: { server: record.server, port: record.port, fixedPort: record.fixedPort !== false } }),
+    };
+  }
+
+  /** Whether the application is to follow the paired engine when it starts. */
+  get follow() {
+    return Boolean(this.record && this.record.follow !== false);
   }
 
   /** @param {(snapshot: RemoteEngineSnapshot) => void} listener */
@@ -143,32 +176,21 @@ export class RemoteEngine {
   /** The remote interface, as a window here opens it; null when there is none. Holds the token. */
   get url() {
     const { session } = this;
-    if (!session?.listener || this.state.status === 'connecting') return null;
+    if (!session?.listener || !session.token || this.state.status === 'connecting') return null;
     const { port } = /** @type {net.AddressInfo} */ (session.listener.address());
     return `http://${LOOPBACK}:${port}/?token=${session.token}`;
   }
 
   /**
-   * @param {{server: string, link: string}} request
+   * @param {{server: string, link: string, remember?: boolean}} request - `remember` pairs this
+   *   application with the engine
    * @returns {Promise<RemoteEngineSnapshot>}
    */
-  async connect({ server, link }) {
+  async connect({ server, link, remember = false }) {
     const { port, token } = parseEngineLink(link);
-    this.disconnect();
-
-    /** @type {Session} */
-    const session = {
-      server, port, token, listener: null, sockets: new Set(), ssh: null, events: null,
-      live: false, closed: false, attempt: 0, timer: null, reading: null, readAgain: false,
-    };
-    this.session = session;
-    this.#set({ status: 'connecting', server });
+    const session = this.#start({ server, port, token, remember: remember && this.pairing !== null });
     try {
-      // One local port for the whole session, so an open window survives a reconnection.
-      const listener = net.createServer(socket => { void this.#forward(session, socket); });
-      await listenOrReject(listener, 0, LOOPBACK);
-      session.listener = listener;
-      if (session.closed) listener.close();
+      await this.#listen(session);
       await this.#open(session);
     } catch (error) {
       if (!session.closed) {
@@ -180,9 +202,103 @@ export class RemoteEngine {
     return this.snapshot();
   }
 
+  /**
+   * Follow the engine this application is paired with, and wait for it when it is not there.
+   * @returns {Promise<RemoteEngineSnapshot>} After the first attempt
+   */
+  async resume() {
+    this.record = this.pairing?.read() ?? null;
+    const { record } = this;
+    if (!record) return this.snapshot();
+    const session = this.#start({ server: record.server, port: record.port, pairing: record });
+    this.#keepFollowing(true);
+    try {
+      await this.#listen(session);
+      await this.#open(session);
+    } catch (error) {
+      this.#failed(session, error);
+    }
+    return this.snapshot();
+  }
+
   disconnect() {
     if (this.session) this.#close(this.session);
     if (this.state.status !== 'disconnected' || this.state.code) this.#set({ status: 'disconnected' });
+  }
+
+  /** The person leaves the engine: not followed at the next start either, but still paired. */
+  leave() {
+    this.#keepFollowing(false);
+    this.disconnect();
+  }
+
+  /**
+   * End the pairing. That engine is told, which takes a connection when there is none: the key it
+   * keeps would otherwise stay there.
+   */
+  async forget() {
+    const { record } = this;
+    if (!record) return this.snapshot();
+    let session = this.session?.live && this.session.pairing?.id === record.id ? this.session : null;
+    let told = false;
+    try {
+      if (!session) {
+        session = this.#start({ server: record.server, port: record.port, pairing: record });
+        await this.#listen(session);
+        await this.#open(session);
+      }
+      // It closes our connections with its answer, which is not a connection lost.
+      session.live = false;
+      await this.#ask(session, 'DELETE', `/api/pairings?id=${encodeURIComponent(record.id)}`);
+      told = true;
+    } catch (error) {
+      // Said by the engine itself: it was removed there already.
+      told = error.code === 'pairing-refused';
+    }
+    // Something else was asked for meanwhile.
+    if (this.session && this.session !== session) return this.snapshot();
+    this.disconnect();
+    this.pairing?.clear();
+    this.record = null;
+    this.#set(told ? { status: 'disconnected' } : {
+      status: 'disconnected', server: record.server, code: 'pairing-left', error: `${record.server} could not be told`,
+    });
+    return this.snapshot();
+  }
+
+  /** @param {boolean} follow */
+  #keepFollowing(follow) {
+    if (!this.record || this.follow === follow) return;
+    this.record = { ...this.record, follow };
+    // Which engine to follow at the next start is no reason to fail now.
+    try { this.pairing?.setFollow(follow); } catch (error) {
+      logger.warn('The choice to follow the remote engine could not be written', { error: error.message });
+    }
+  }
+
+  /**
+   * @param {{server: string, port: number, token?: string, remember?: boolean, pairing?: Session['pairing']}} engine
+   * @returns {Session}
+   */
+  #start({ server, port, token = null, remember = false, pairing = null }) {
+    this.disconnect();
+    /** @type {Session} */
+    const session = {
+      server, port, token, remember, pairing, notice: null,
+      listener: null, sockets: new Set(), ssh: null, events: null,
+      live: false, closed: false, attempt: 0, timer: null, reading: null, readAgain: false,
+    };
+    this.session = session;
+    this.#set({ status: 'connecting', server });
+    return session;
+  }
+
+  /** One local port for the whole session, so an open window survives a reconnection. @param {Session} session */
+  async #listen(session) {
+    const listener = net.createServer(socket => { void this.#forward(session, socket); });
+    await listenOrReject(listener, 0, LOOPBACK);
+    session.listener = listener;
+    if (session.closed) listener.close();
   }
 
   /** @param {typeof this.state} state */
@@ -224,7 +340,7 @@ export class RemoteEngine {
   }
 
   /**
-   * One connection to the local port, carried to the engine's port on the SSH host.
+   * One connection of a window to the local port, carried to the engine's port on the SSH host.
    * @param {Session} session
    * @param {net.Socket} socket
    */
@@ -233,7 +349,7 @@ export class RemoteEngine {
     socket.on('error', () => socket.destroy());
     socket.on('close', () => session.sockets.delete(socket));
     try {
-      if (!session.ssh) throw new Error('Not connected');
+      if (!session.live || !session.ssh) throw new Error('Not connected');
       const channel = await session.ssh.forwardOut(LOOPBACK, socket.remotePort || 0, LOOPBACK, session.port);
       if (socket.destroyed) { channel.destroy(); return; }
       socket.on('close', () => channel.destroy());
@@ -262,15 +378,26 @@ export class RemoteEngine {
     session.ssh = ssh;
     ssh.client.on('close', () => this.#lost(session, ssh));
 
+    if (session.remember) await this.#pair(session);
+    const challenge = session.pairing ? await this.#challenge(session) : '';
+    if (!session.token) await this.#signIn(session, challenge);
     // The stream before the list: a request raised between the two is then announced, not missed.
-    await this.#follow(session, ssh);
+    try {
+      await this.#follow(session, ssh);
+    } catch (error) {
+      if (error.code !== 'link-refused' || !session.pairing) throw error;
+      // It restarted, and knows no token of its former run.
+      await this.#signIn(session, challenge);
+      await this.#follow(session, ssh);
+    }
     await this.#read(session);
     if (session.closed || session.ssh !== ssh || !session.events || session.events.destroyed) {
       throw failure('engine-unreachable', 'The connection closed while it was being set up');
     }
     session.live = true;
     session.attempt = 0;
-    this.#set({ status: 'connected', server: session.server });
+    this.#set({ status: 'connected', server: session.server, ...session.notice });
+    session.notice = null;
     logger.info('Following a remote engine', { server: session.server, port: session.port });
   }
 
@@ -280,27 +407,161 @@ export class RemoteEngine {
   }
 
   /**
+   * Have the engine keep a public key for this application, then use it: the token of the link,
+   * which other pages may hold, is not needed any more. An engine that cannot is followed all the
+   * same, as long as its link lasts.
+   * @param {Session} session
+   */
+  async #pair(session) {
+    session.remember = false;
+    const { publicKey, privateKey } = pairingKeys();
+    let answer;
+    try {
+      answer = await this.#ask(session, 'POST', '/api/pairings', { name: os.hostname(), publicKey });
+      if (typeof answer.id !== 'string' || !/^[0-9a-f]{8,64}$/.test(answer.id)
+        || !Number.isInteger(answer.port) || answer.port < 1 || answer.port > 65535
+        || typeof answer.engineKey !== 'string' || !answer.engineKey || answer.engineKey.length > 200) throw failure('pairing-failed', 'Unexpected answer');
+    } catch (error) {
+      if (error.code === 'link-refused') throw error;
+      session.notice = { code: error.status === 404 ? 'pairing-unsupported' : 'pairing-failed', error: error.message };
+      return;
+    }
+    const record = {
+      server: session.server, port: session.port, enginePort: answer.port, fixedPort: answer.fixedPort === true,
+      id: answer.id, engineKey: answer.engineKey, follow: true,
+    };
+    try {
+      this.pairing?.save({ ...record, privateKey });
+    } catch (error) {
+      await this.#ask(session, 'DELETE', `/api/pairings?id=${answer.id}`).catch(() => { /* a key nobody holds */ });
+      session.notice = { code: 'pairing-failed', error: error.message };
+      return;
+    }
+    this.record = this.pairing?.read() ?? null;
+    session.pairing = this.record;
+    session.token = null;
+  }
+
+  /**
+   * Ask for something to sign, and have the engine prove it is the one this application knows. The
+   * question carries no token: whoever took its port may be the one answering.
+   * @param {Session} session
+   */
+  async #challenge(session) {
+    const { id, enginePort: port, engineKey } = /** @type {NonNullable<Session['pairing']>} */ (session.pairing);
+    const nonce = crypto.randomBytes(16).toString('hex');
+    const mismatch = () => failure('pairing-mismatch',
+      `What answers on port ${session.port} of ${session.server} is not the engine this application is paired with`);
+    const { challenge, proof } = await this.#ask(session, 'POST', '/api/pairings/challenge', { id, nonce })
+      .catch(error => { throw error.code === 'link-refused' ? mismatch() : error; });
+    if (typeof challenge !== 'string' || !provesEngine(engineKey, { id, port, nonce, challenge }, proof)) throw mismatch();
+    if (challenge === REFUSED) throw failure('pairing-refused', 'That engine no longer knows this application');
+    return challenge;
+  }
+
+  /**
+   * Get a token for this run of the engine, with the key of the pairing.
+   * @param {Session} session
+   * @param {string} challenge
+   */
+  async #signIn(session, challenge) {
+    const { id, enginePort: port, privateKey } = /** @type {NonNullable<Session['pairing']>} */ (session.pairing);
+    let signature;
+    try {
+      signature = signChallenge(/** @type {any} */ (this.pairing).open(privateKey), { id, port, challenge });
+    } catch (error) {
+      // A keychain that is locked, perhaps. Each new try could bring its prompt back.
+      throw failure('pairing-locked', `The key of the pairing cannot be read: ${error.message}`);
+    }
+    // It has just said that it knows this application: a refusal is for an answer that came too late.
+    const { token } = await this.#ask(session, 'POST', '/api/pairings/session', { id, challenge, signature })
+      .catch(error => { throw error.code === 'link-refused' ? this.#unreachable(session) : error; });
+    if (typeof token !== 'string' || !TOKEN.test(token)) throw this.#unreachable(session);
+    session.token = token;
+  }
+
+  /**
+   * A small question to the engine, and its answer.
+   * @param {Session} session
+   * @param {string} method
+   * @param {string} path
+   * @param {object} [payload]
+   * @returns {Promise<any>}
+   */
+  async #ask(session, method, path, payload) {
+    const answer = await this.#get(session, path, { method, payload });
+    const body = await this.#body(session, answer, MAX_ANSWER_BYTES, REQUEST_TIMEOUT_MS);
+    try { return Object(JSON.parse(body)); } catch { throw this.#unreachable(session); }
+  }
+
+  /**
+   * @param {Session} session
+   * @param {{request: http.ClientRequest, response: http.IncomingMessage}} answer
+   * @param {number} most - Characters
+   * @param {number} ms
+   */
+  async #body(session, { request, response }, most, ms) {
+    let body = '';
+    response.setEncoding('utf8');
+    const deadline = setTimeout(() => request.destroy(), ms);
+    try {
+      for await (const chunk of response) {
+        body += chunk;
+        if (body.length > most) request.destroy();
+      }
+    } catch {
+      throw this.#unreachable(session);
+    } finally {
+      clearTimeout(deadline);
+    }
+    return body;
+  }
+
+  /**
+   * One request over the SSH connection. It does not go through the local port, which is for the
+   * windows and carries nothing until the engine is known to be the right one.
    * @param {Session} session
    * @param {string} path
+   * @param {{method?: string, payload?: object}} [options]
    * @returns {Promise<{request: http.ClientRequest, response: http.IncomingMessage}>}
    */
-  #get(session, path) {
+  #get(session, path, { method = 'GET', payload } = {}) {
     return new Promise((resolve, reject) => {
-      const { port } = /** @type {net.AddressInfo} */ (/** @type {net.Server} */ (session.listener).address());
       const unreachable = () => this.#unreachable(session);
-      const request = http.get({ host: LOOPBACK, port, path, agent: false, headers: { 'x-control-token': session.token } });
-      const deadline = setTimeout(() => request.destroy(), REQUEST_TIMEOUT_MS);
-      request.on('error', () => { clearTimeout(deadline); reject(unreachable()); });
+      // Neither the question that has the engine prove itself nor the signed answer needs a token.
+      const token = path.startsWith('/api/pairings/') ? null : session.token;
+      // No `agent`, not even `false`: it would open a connection of its own, on this machine.
+      const request = http.request({
+        host: LOOPBACK, port: session.port, path, method,
+        headers: { ...(token && { 'x-control-token': token }), ...(payload && { 'content-type': 'application/json' }) },
+        createConnection: /** @type {any} */ ((/** @type {any} */ _options, /** @type {(error: any, channel?: any) => void} */ connected) => {
+          Promise.resolve(session.ssh?.forwardOut(LOOPBACK, 0, LOOPBACK, session.port)).then(channel => {
+            if (!channel) throw new Error('Not connected');
+            connected(null, channel);
+          }).catch(connected);
+        }),
+      });
+      request.end(payload && JSON.stringify(payload));
+      let answered = false;
+      // Said here too: a request that has no connection yet is destroyed without a word.
+      const deadline = setTimeout(() => { request.destroy(); reject(unreachable()); }, REQUEST_TIMEOUT_MS);
+      request.on('error', () => { clearTimeout(deadline); if (!answered) reject(unreachable()); });
       // Destroyed before an answer: no 'error' is promised for that.
-      request.on('close', () => { clearTimeout(deadline); reject(unreachable()); });
-      request.on('response', response => {
+      request.on('close', () => { clearTimeout(deadline); if (!answered) reject(unreachable()); });
+      request.on('response', async response => {
         clearTimeout(deadline);
+        answered = true;
         response.on('error', () => { /* the close that follows is what is acted on */ });
         if (response.statusCode === 200) return resolve({ request, response });
-        request.destroy();
-        reject(response.statusCode === 401 || response.statusCode === 403
-          ? failure('link-refused', 'That engine refused the link: it changes each time "ssh-manager control" starts')
-          : unreachable());
+        if (response.statusCode === 401 || response.statusCode === 403) {
+          request.destroy();
+          return reject(failure('link-refused', 'That engine refused the link: it changes each time "ssh-manager control" starts'));
+        }
+        const said = await this.#body(session, { request, response }, MAX_ANSWER_BYTES, REQUEST_TIMEOUT_MS)
+          .then(body => JSON.parse(body).error).catch(() => null);
+        const error = unreachable();
+        if (said && typeof said === 'string') error.message = said.replace(/\p{C}/gu, ' ').slice(0, 300);
+        reject(Object.assign(error, { status: response.statusCode }));
       });
     });
   }
@@ -335,20 +596,7 @@ export class RemoteEngine {
     const run = async () => {
       do {
         session.readAgain = false;
-        const { request, response } = await this.#get(session, '/api/state');
-        let body = '';
-        response.setEncoding('utf8');
-        const deadline = setTimeout(() => request.destroy(), this.readMs);
-        try {
-          for await (const chunk of response) {
-            body += chunk;
-            if (body.length > MAX_STATE_BYTES) request.destroy();
-          }
-        } catch {
-          throw this.#unreachable(session);
-        } finally {
-          clearTimeout(deadline);
-        }
+        const body = await this.#body(session, await this.#get(session, '/api/state'), MAX_STATE_BYTES, this.readMs);
         let pending;
         try { pending = JSON.parse(body).pending; } catch { /* reported below */ }
         if (!Array.isArray(pending)) {
@@ -376,20 +624,33 @@ export class RemoteEngine {
     this.#retry(session);
   }
 
-  /** @param {Session} session */
-  #retry(session) {
-    this.#set({ status: 'reconnecting', server: session.server });
+  /**
+   * An attempt that did not end connected: given up, or made again.
+   * @param {Session} session
+   * @param {any} error
+   */
+  #failed(session, error) {
+    if (session.closed) return;
+    this.#release(session);
+    const { code, message } = error;
+    if (!FINAL.has(code)) return this.#retry(session, { code, error: message });
+    this.#close(session);
+    this.#set({ status: 'disconnected', server: session.server, code, error: message });
+  }
+
+  /**
+   * @param {Session} session
+   * @param {{code?: RemoteEngineCode, error?: string}} [why] - What the last attempt met
+   */
+  #retry(session, why = {}) {
+    this.#set({ status: 'reconnecting', server: session.server, ...why });
     const pause = this.retryMs[Math.min(session.attempt++, this.retryMs.length - 1)];
     session.timer = setTimeout(async () => {
       session.timer = null;
       try {
         await this.#open(session);
       } catch (error) {
-        if (session.closed) return;
-        this.#release(session);
-        if (!FINAL.has(error.code)) return this.#retry(session);
-        this.#close(session);
-        this.#set({ status: 'disconnected', server: session.server, code: error.code, error: error.message });
+        this.#failed(session, error);
       }
     }, pause);
   }

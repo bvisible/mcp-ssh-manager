@@ -177,6 +177,8 @@ let remoteEngine = null;
 let remoteWindow = null;
 /** Its page did not load, for want of a connection: loaded again when there is one. */
 let remotePageFailed = false;
+/** The address it was loaded from: the token in it changes when that engine restarts. */
+let remotePageUrl = '';
 /** @type {Tray|null} Module-level, or it is garbage collected and vanishes. */
 let tray = null;
 /** What the menu was last built from, so it is only rebuilt when it changed. */
@@ -230,13 +232,18 @@ async function startControlPlane() {
   const { defaultSocketPath } = await import(pathToFileURL(path.join(root, 'src', 'approval.js')).href);
 
   const { RemoteEngine } = await import(pathToFileURL(path.join(root, 'src', 'remote-engine.js')).href);
+  const { PairingFile } = await import(pathToFileURL(path.join(root, 'src', 'engine-pairing.js')).href);
 
-  remoteEngine = new RemoteEngine({ loadServers: () => (plane?.store.exists() ? plane.store.getAllDecrypted() : {}) });
+  const vault = () => /** @type {import('../../src/control-plane.js').ControlPlane} */ (plane).store;
+  remoteEngine = new RemoteEngine({
+    loadServers: () => (plane?.store.exists() ? plane.store.getAllDecrypted() : {}),
+    pairing: new PairingFile({ seal: value => vault().seal(value), open: sealed => vault().open(sealed) }),
+  });
   // The menu bar and the notifications follow at once rather than at the next tick,
   // and a window onto an engine that is gone has nothing left to show.
   remoteEngine.subscribe(({ status }) => {
     if (status === 'disconnected') closeRemoteWindow();
-    if (status === 'connected' && remotePageFailed) loadRemotePage();
+    if (status === 'connected' && (remotePageFailed || remotePageUrl !== remoteEngine.url)) loadRemotePage();
     refreshTray();
   });
 
@@ -246,7 +253,9 @@ async function startControlPlane() {
     remoteEngine: {
       snapshot: () => remoteEngine.snapshot(),
       connect: async request => { await remoteEngine.connect(request); showRemoteWindow(); },
-      disconnect: () => remoteEngine.disconnect(),
+      resume: async () => { if ((await remoteEngine.resume()).status === 'connected') showRemoteWindow(); },
+      forget: () => remoteEngine.forget(),
+      disconnect: () => remoteEngine.leave(),
       open: showRemoteWindow,
       subscribe: listener => remoteEngine.subscribe(listener),
     },
@@ -442,6 +451,7 @@ function loadRemotePage() {
   const url = remoteEngine?.url;
   if (!url || !remoteWindow) return;
   remotePageFailed = false;
+  remotePageUrl = url;
   // `plain`: a system title bar, so the page reserves no room for window buttons.
   remoteWindow.loadURL(`${url}&shell=plain`).catch(() => { /* did-fail-load has noted it */ });
 }
@@ -614,7 +624,8 @@ function refreshTray() {
       label: remote.status === 'connected'
         ? text('Remote engine: {{v0}}', { v0: remote.server })
         : text('Remote engine: {{v0}} (reconnecting…)', { v0: remote.server }),
-      click: showRemoteWindow,
+      // Nothing to show before the first connection of a paired engine.
+      click: () => (remoteEngine?.url ? showRemoteWindow() : focus()),
     });
     template.push({ type: 'separator' });
   }
@@ -889,6 +900,9 @@ app.whenReady().then(async () => {
     createWindow(url);
     createTray();
     setupUpdater();
+    // The engine this application was paired with, unless it was left on purpose. Its requests come
+    // as notifications; its window opens when somebody asks for it.
+    if (remoteEngine?.follow) void remoteEngine.resume();
     // Anything dropped before the window existed.
     setTimeout(flushDroppedFiles, 500);
   } catch (error) {

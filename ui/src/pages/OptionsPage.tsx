@@ -22,9 +22,11 @@ import { VaultPanel } from '@/components/VaultPanel';
 import { AgentsPanel } from '@/components/AgentsPanel';
 import { UpdatesPanel } from '@/components/UpdatesPanel';
 import { RemoteEnginePanel } from '@/components/RemoteEnginePanel';
+import { PairedApps } from '@/components/PairedApps';
 import { AboutPanel } from '@/components/AboutPanel';
 import { useAppUpdate } from '@/stores/appUpdate.store';
 import { useRemoteEngine } from '@/stores/remoteEngine.store';
+import { usePairings } from '@/stores/pairings.store';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { inDesktopApp, needsTitleBarRoom } from '@/lib/desktop';
 import { languages, setLanguage, useLocale, type Language, tr } from '@/lib/i18n';
@@ -236,7 +238,9 @@ export function OptionsPage() {
   // a link to the tab from somewhere else lands on the first one instead.
   const appUpdate = useAppUpdate(s => s.info);
   const remote = useRemoteEngine(s => s.info);
-  const missing = (optionsTab === 'updates' && !appUpdate) || (optionsTab === 'remote' && !remote);
+  // On both sides of it: the application that follows an engine, and an engine that is followed.
+  const remoteTab = usePairings(s => s.apps.length > 0) || remote !== null;
+  const missing = (optionsTab === 'updates' && !appUpdate) || (optionsTab === 'remote' && !remoteTab);
   const tab = missing ? 'appearance' : optionsTab;
   const updateWaiting = appUpdate !== null && ['available', 'downloading', 'ready'].includes(appUpdate.status);
 
@@ -292,8 +296,8 @@ export function OptionsPage() {
           <TabsTrigger value="groups" className={TAB}><Layers aria-hidden="true" className={TAB_ICON} />{tr("Groups")}</TabsTrigger>
           <TabsTrigger value="tunnels" className={TAB}><Network aria-hidden="true" className={TAB_ICON} />{tr("Tunnels")}</TabsTrigger>
           <TabsTrigger value="hosts" className={TAB}><KeyRound aria-hidden="true" className={TAB_ICON} />{tr("Known hosts")}</TabsTrigger>
-          {remote && (
-            <TabsTrigger value="remote" className={TAB}><Cable aria-hidden="true" className={TAB_ICON} />{tr("Remote engine")}{remote.status === 'connected' && <span role="img" aria-label={tr("remote engine connected")} className="h-1.5 w-1.5 rounded-full bg-primary" />}
+          {remoteTab && (
+            <TabsTrigger value="remote" className={TAB}><Cable aria-hidden="true" className={TAB_ICON} />{tr("Remote engine")}{remote?.status === 'connected' && <span role="img" aria-label={tr("remote engine connected")} className="h-1.5 w-1.5 rounded-full bg-primary" />}
             </TabsTrigger>
           )}
           {/* Last on purpose: neither is a setting. */}
@@ -528,7 +532,7 @@ export function OptionsPage() {
           </div>
         </TabsContent>
 
-        <TabsContent value="remote" className="mt-0"><RemoteEnginePanel /></TabsContent>
+        <TabsContent value="remote" className="mt-0 space-y-4"><RemoteEnginePanel /><PairedApps /></TabsContent>
         <TabsContent value="updates" className="mt-0"><UpdatesPanel /></TabsContent>
 
         <TabsContent value="about" className="mt-0"><AboutPanel engineVersion={options.version} /></TabsContent>

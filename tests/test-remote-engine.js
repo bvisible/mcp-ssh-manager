@@ -1,12 +1,10 @@
 // The desktop application watching an engine on another machine, through an SSH forward: a real SSH
 // server, a real control plane behind it, and a request approved from this side.
 import assert from 'node:assert/strict';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
-import net from 'node:net';
 import path from 'node:path';
-import ssh2 from 'ssh2';
+import { across, linkAcross, startForwardingSshd, until } from './helpers/forwarding-sshd.js';
 
 const home = fs.mkdtempSync('/tmp/re-');
 process.env.SSH_MANAGER_HOME = home;
@@ -22,51 +20,19 @@ const { RemoteEngine, parseEngineLink } = await import('../src/remote-engine.js'
 
 let passed = 0;
 const ok = label => { passed++; console.log(`\x1b[32m✓\x1b[0m ${passed}. ${label}`); };
-const until = async (condition, label, ms = 8000) => {
-  const end = Date.now() + ms;
-  while (!condition()) {
-    if (Date.now() > end) throw new Error(`Timed out: ${label}`);
-    await new Promise(resolve => setTimeout(resolve, 20));
-  }
-};
-
-const hostKey = crypto.generateKeyPairSync('rsa', {
-  modulusLength: 2048,
-  privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
-  publicKeyEncoding: { type: 'spki', format: 'pem' },
-}).privateKey;
-const clients = new Set();
-const destinations = [];
-const sshd = new ssh2.Server({ hostKeys: [hostKey] }, client => {
-  clients.add(client);
-  client.on('close', () => clients.delete(client));
-  client.on('error', () => {});
-  client.on('authentication', ctx => ctx.accept());
-  client.on('ready', () => client.on('tcpip', (accept, reject, info) => {
-    destinations.push(info.destIP);
-    const socket = net.connect(info.destPort, '127.0.0.1');
-    socket.once('error', () => reject());
-    socket.once('connect', () => {
-      const channel = accept();
-      socket.pipe(channel).pipe(socket);
-      channel.on('close', () => socket.destroy());
-      channel.on('error', () => socket.destroy());
-      socket.on('error', () => channel.close());
-    });
-  }));
-});
-await new Promise(resolve => sshd.listen(0, '127.0.0.1', resolve));
+const sshd = await startForwardingSshd();
+const { clients, destinations } = sshd;
 
 const remoteSocket = path.join(home, 'remote.sock');
 const startRemote = async port => {
   const plane = new ControlPlane({ socketPath: remoteSocket, port, auditPaths: [], vaultPath: path.join(home, 'remote.json') });
-  return { plane, link: (await plane.start()).url };
+  return { plane, link: linkAcross((await plane.start()).url) };
 };
 const ask = command => requestDecision(
   buildRequest({ name: 'prod', host: 'h', user: 'u' }, 'ssh_execute', { command }, command),
   { socketPath: remoteSocket, timeoutMs: 8000 });
 
-const servers = { nas: { name: 'nas', host: '127.0.0.1', port: sshd.address().port, user: 'u', password: 'p' } };
+const servers = { nas: { name: 'nas', host: '127.0.0.1', port: sshd.port, user: 'u', password: 'p' } };
 let { plane: remote, link } = await startRemote(0);
 const token = new URL(link).searchParams.get('token');
 const engine = new RemoteEngine({ loadServers: () => servers, retryMs: [30, 60] });
@@ -123,7 +89,7 @@ try {
   stop();
   ok('a dropped SSH connection comes back by itself, on the same address, with the requests raised meanwhile');
 
-  const port = Number(new URL(link).port);
+  const port = across(Number(new URL(link).port));
   await remote.stop();
   await until(() => engine.snapshot().status === 'reconnecting', 'the engine stopping is noticed');
   ({ plane: remote, link } = await startRemote(port));
@@ -155,7 +121,7 @@ try {
       setTimeout(() => res.end(body), 100);
     });
     await new Promise(resolve => late.listen(0, '127.0.0.1', resolve));
-    await engine.connect({ server: 'nas', link: `http://127.0.0.1:${late.address().port}/?token=${token}` });
+    await engine.connect({ server: 'nas', link: linkAcross(`http://127.0.0.1:${late.address().port}/?token=${token}`) });
     await until(() => engine.pending.length === 1, 'the request raised during the first reading', 2000);
     engine.disconnect();
     late.closeAllConnections();
@@ -171,7 +137,7 @@ try {
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     return {
-      link: `http://127.0.0.1:${server.address().port}/?token=${token}`,
+      link: linkAcross(`http://127.0.0.1:${server.address().port}/?token=${token}`),
       stop: () => { server.closeAllConnections(); server.close(); },
     };
   };
@@ -258,7 +224,6 @@ try {
 } finally {
   engine.disconnect();
   await remote.stop();
-  for (const client of clients) client.end();
   sshd.close();
   fs.rmSync(home, { recursive: true, force: true });
 }

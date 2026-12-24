@@ -18,6 +18,7 @@ import { DroppedFilesDialog } from '@/components/DroppedFilesDialog';
 import { DesktopBanner } from '@/components/DesktopBanner';
 import { initAppUpdate } from '@/stores/appUpdate.store';
 import { initRemoteEngine } from '@/stores/remoteEngine.store';
+import { initPairings } from '@/stores/pairings.store';
 import { Wizard, wizardSeen } from '@/components/Wizard';
 import { SessionTabs } from '@/components/layout/SessionTabs';
 import { useLocale } from '@/lib/i18n';
@@ -39,7 +40,7 @@ export function App() {
   // where the control plane has none to report.
   useEffect(() => { initAppUpdate(); }, []);
   // Likewise for an engine followed on another machine.
-  useEffect(() => { initRemoteEngine(); }, []);
+  useEffect(() => { initRemoteEngine(); initPairings(); }, []);
 
   const setView = useWorkspace(s => s.setView);
 

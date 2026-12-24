@@ -15,7 +15,10 @@ interface RemoteEngineState {
   failure: { code?: string; message: string } | null;
   load: () => Promise<void>;
   /** True once connected. */
-  connect: (server: string, link: string) => Promise<boolean>;
+  connect: (server: string, link: string, remember: boolean) => Promise<boolean>;
+  /** Follow the paired engine again; true even while it is only being waited for. */
+  resume: () => Promise<boolean>;
+  forget: () => Promise<boolean>;
   disconnect: () => Promise<boolean>;
   open: () => Promise<boolean>;
 }
@@ -41,7 +44,9 @@ export const useRemoteEngine = create<RemoteEngineState>(set => {
     load: async () => {
       try { set({ info: await remoteEngine.status() }); } catch { /* the stream says it again on reconnection */ }
     },
-    connect: (server, link) => run(() => remoteEngine.connect(server, link)),
+    connect: (server, link, remember) => run(() => remoteEngine.connect(server, link, remember)),
+    resume: () => run(remoteEngine.resume),
+    forget: () => run(remoteEngine.forget),
     disconnect: () => run(remoteEngine.disconnect),
     open: () => run(remoteEngine.open),
   };

@@ -84,6 +84,9 @@ show_help() {
   ${H}AGENTS AND THE INTERFACE${N}
     control                       Watch what your agents run, and decide
                                   before it runs, in your browser
+    control --port <n>            The same address at each start
+    control --paired              The desktop apps paired with this engine
+    control --unpair <id|all>     Remove one of them, or all
     app                           The desktop app: installs it if needed
                                   (checked against the release), then opens it
     app --status                  Whether it is installed, in one line

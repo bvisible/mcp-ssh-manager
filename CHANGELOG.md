@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The desktop application can be **paired with an engine on another machine**, and then finds it again by itself after a
+  restart on either side, without a new link ([#229](https://github.com/bvisible/mcp-ssh-manager/issues/229)). Tick *Pair
+  this application with the engine* under *Options → Remote engine* when you connect; nothing changes if you do not. No
+  link is written anywhere: the engine keeps a public key, the application keeps the private one, encrypted with its
+  vault's key, and signs a challenge to get a token for that run of the engine. The engine proves itself first, so that
+  another program on its port is not taken for it. It must start on the same port each time
+  (`ssh-manager control --port 8722`).
+- `ssh-manager control --paired` lists the applications paired with this engine, and `ssh-manager control --unpair <id|all>`
+  removes one, or all. *Options → Remote engine* shows the same list on the engine's own page.
+
 ### Fixed
 
 - `ssh_deploy` keeps every backup when the same file is deployed twice within one second. The second copy took the

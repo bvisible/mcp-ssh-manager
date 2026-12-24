@@ -835,9 +835,11 @@ export interface RemoteEngine {
   server?: string;
   /** Requests waiting for a decision over there. */
   waiting: number;
-  /** Why it is not connected, when nobody asked for that. */
+  /** Why it is not connected, when nobody asked for that; or what became of a pairing. */
   code?: string;
   error?: string;
+  /** The engine this application is paired with. Not `fixedPort`: it comes back on another port. */
+  paired?: { server: string; port: number; fixedPort: boolean };
 }
 
 export const remoteEngine = {
@@ -848,12 +850,26 @@ export const remoteEngine = {
     if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? response.statusText);
     return response.json() as Promise<RemoteEngine>;
   },
-  connect: (server: string, link: string) => post<RemoteEngine>('/api/remote-engine/connect', { server, link }),
+  connect: (server: string, link: string, remember: boolean) =>
+    post<RemoteEngine>('/api/remote-engine/connect', { server, link, remember }),
+  resume: () => post<RemoteEngine>('/api/remote-engine/resume', {}),
+  forget: () => post<RemoteEngine>('/api/remote-engine/forget', {}),
   disconnect: () => post<RemoteEngine>('/api/remote-engine/disconnect', {}),
   open: () => post<RemoteEngine>('/api/remote-engine/open', {}),
 };
 
-export const api = { servers, groups, commands, thresholds, history, migration, files, local, transfers, shells, ssh, health, state, hostKeys, desktop, agents, appUpdate, remoteEngine };
+/** An application that follows this engine from another machine. */
+export interface PairedApp { id: string; name: string; pairedAt: string; connected: boolean }
+
+export const pairings = {
+  list: async () => (await get<{ pairings: PairedApp[] }>('/api/pairings')).pairings,
+  remove: async (id: string) => {
+    const response = await fetch(url('/api/pairings', { id }), { method: 'DELETE' });
+    if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? response.statusText);
+  },
+};
+
+export const api = { servers, groups, commands, thresholds, history, migration, files, local, transfers, shells, ssh, health, state, hostKeys, desktop, agents, appUpdate, remoteEngine, pairings };
 export type Api = typeof api;
 
 export interface VaultStatus {

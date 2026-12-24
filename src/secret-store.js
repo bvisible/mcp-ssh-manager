@@ -546,6 +546,31 @@ export class SecretStore {
     }
   }
 
+  /**
+   * Encrypt a value kept in another file of the manager's folder, under the vault's key.
+   * @param {string} text
+   */
+  seal(text) {
+    // As when a first secret is added: with nothing to try it on, a cached key may be an old one.
+    if (!this.#vaultHoldsSecrets()) this.key = null;
+    this.unlock();
+    return encryptValue(text, /** @type {Buffer} */ (this.key));
+  }
+
+  /**
+   * Reading never makes a key, even for a vault that holds no secret: a new one would take the place
+   * of the one that sealed this, when that one could only not be read this time.
+   * @param {string} sealed - What seal() gave
+   */
+  open(sealed) {
+    if (this.key) return decryptValue(sealed, this.key);
+    const { key, source } = resolveMasterKey({ create: false });
+    const text = decryptValue(sealed, key);
+    // Kept, so that the keychain is not asked at each connection.
+    if (!this.#vaultHoldsSecrets()) Object.assign(this, { key, keySource: source });
+    return text;
+  }
+
   /** Restore an already decrypted recovery file in one atomic replacement.
    * Unreadable existing data is replaced only after an explicit CLI confirmation.
    * @param {Record<string, any>} servers
