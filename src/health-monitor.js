@@ -216,6 +216,11 @@ export function parseServiceStatus(output, serviceName) {
   };
 }
 
+// awk action that prints a line of `ps aux` as JSON. The command is what follows the
+// first ten columns: looking for its first word instead finds a user of the same name.
+const PROCESS_ROW = '{cmd=$0; for (i=0; i<10; i++) sub(/^ *[^ ]+ +/, "", cmd); gsub(/[\\\\"]/, "\\\\\\\\&", cmd); ' +
+  'printf "{\\"user\\":\\"%s\\",\\"pid\\":%s,\\"cpu\\":%.1f,\\"mem\\":%.1f,\\"vsz\\":%s,\\"rss\\":%s,\\"stat\\":\\"%s\\",\\"start\\":\\"%s\\",\\"time\\":\\"%s\\",\\"command\\":\\"%s\\"}\\n", $1,$2,$3,$4,$5,$6,$8,$9,$10,cmd}';
+
 /**
  * Build command to list running processes
  */
@@ -226,15 +231,16 @@ export function buildProcessListCommand(options = {}) {
     filter = null
   } = options;
 
-  let sortFlag = sortBy === 'memory' ? '-m' : '-c';  // -c for CPU, -m for memory
-  let command = `ps aux --sort=${sortFlag === '-c' ? '-pcpu' : '-pmem'} | head -n ${safeInteger(limit, 20) + 1}`;
+  let command = `ps aux --sort=${sortBy === 'memory' ? '-pmem' : '-pcpu'}`;
 
   if (filter) {
     command += ` | grep -i -e ${shellQuote(filter)}`;
   }
 
-  // Format output as JSON-like structure
-  command += ' | awk \'NR>1 {printf "{\\"user\\":\\"%s\\",\\"pid\\":%s,\\"cpu\\":%.1f,\\"mem\\":%.1f,\\"vsz\\":%s,\\"rss\\":%s,\\"stat\\":\\"%s\\",\\"start\\":\\"%s\\",\\"time\\":\\"%s\\",\\"command\\":\\"%s\\"}\\n", $1,$2,$3,$4,$5,$6,$8,$9,$10,substr($0,index($0,$11))}\'';
+  // The limit counts the processes left after the filter. The header and the
+  // processes of this very command, whose arguments hold the filter, are not among them.
+  command += ' | awk \'$2 ~ /^[^0-9]/ || /ps aux --sort=/ || ($11 == "grep" && $12 == "-i" && $13 == "-e") {next} ' +
+    `n++ >= ${safeInteger(limit, 20)} {exit} ${PROCESS_ROW}'`;
 
   return command;
 }
@@ -284,7 +290,8 @@ export function buildProcessInfoCommand(pid) {
   if (!Number.isInteger(pid) || pid <= 0) {
     throw new Error(`Invalid PID: ${pid}`);
   }
-  return `ps -p ${pid} -o user,pid,pcpu,pmem,vsz,rss,stat,start,time,cmd --no-headers | awk '{printf "{\\"user\\":\\"%s\\",\\"pid\\":%s,\\"cpu\\":%.1f,\\"mem\\":%.1f,\\"vsz\\":%s,\\"rss\\":%s,\\"stat\\":\\"%s\\",\\"start\\":\\"%s\\",\\"time\\":\\"%s\\",\\"command\\":\\"%s\\"}", $1,$2,$3,$4,$5,$6,$7,$8,$9,substr($0,index($0,$10))}'`;
+  // The columns of `ps aux`. start_time, unlike start, never holds a space ("Dec 24").
+  return `ps -p ${pid} -o user,pid,pcpu,pmem,vsz,rss,tty,stat,start_time,time,cmd --no-headers | awk '${PROCESS_ROW}'`;
 }
 
 /**
