@@ -20,6 +20,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -175,7 +176,7 @@ const until = async (test, ms = 20000) => { const end = Date.now() + ms; while (
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'hsf-'));
 const stops = [];
 try {
-  const secret = `SECRET${Math.random().toString(36).slice(2)}`;
+  const secret = `SECRET${randomUUID()}`;
   const secretFile = path.join(scratch, 'outside');
   fs.writeFileSync(secretFile, secret, { mode: 0o644 });
 
@@ -183,7 +184,7 @@ try {
   const bin = initdb && path.dirname(initdb);
   const data = path.join(scratch, 'pg');
   const env = { ...process.env, LC_ALL: 'C', PATH: `${bin}:${process.env.PATH}` };
-  const started = initdb && process.getuid() !== 0
+  const started = initdb && process.getuid?.() !== 0
     && spawnSync(initdb, ['-D', data, '-U', 'fixture', '-A', 'trust'], { env }).status === 0
     && spawnSync(path.join(bin, 'pg_ctl'), ['-D', data, '-o', `-k ${scratch} -c listen_addresses='' -c wal_level=logical`, '-l', path.join(scratch, 'log'), '-w', 'start'], { env, stdio: 'ignore' }).status === 0;
   if (started) {
@@ -284,7 +285,7 @@ try {
   const installDb = which('mariadb-install-db', [...myDirs, '/usr/bin']);
   const client = which('mysql', [...myDirs, '/opt/homebrew/bin']) ?? which('mariadb', myDirs);
   const myData = path.join(scratch, 'my');
-  if (mariadbd && installDb && client && process.getuid() !== 0
+  if (mariadbd && installDb && client && process.getuid?.() !== 0
     && spawnSync(installDb, [`--datadir=${myData}`, '--auth-root-authentication-method=normal', '--skip-test-db'], { stdio: 'ignore' }).status === 0) {
     const socket = path.join(scratch, 'm');
     const server = spawn(mariadbd, ['--no-defaults', `--datadir=${myData}`, `--socket=${socket}`, '--skip-networking', `--pid-file=${scratch}/mpid`, '--secure-file-priv='], { stdio: 'ignore' });
