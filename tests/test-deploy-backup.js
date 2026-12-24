@@ -43,7 +43,7 @@ if (process.platform === 'win32') {
     assert.equal(second.backup.stdout.trim(), `${target}.bak.${copiesOf(target)[0].split('.bak.')[1]}`);
     assert.equal(fs.readFileSync(path.join(folder, copiesOf(target)[0]), 'utf8'), 'one');
     assert.equal(fs.readFileSync(target, 'utf8'), 'two');
-    assert.equal(fs.existsSync(temp), false);
+    assert.ok(!fs.readdirSync(home).includes(path.basename(temp)));
     ok('Windows PowerShell keeps a copy, replaces the file and removes the temporary one');
 
     // A file that another program holds open cannot be copied.
