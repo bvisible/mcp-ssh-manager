@@ -383,19 +383,12 @@ function buildMongoDBRestoreCommand(backupFile, options) {
 function buildFilesRestoreCommand(backupFile, options) {
   const { targetPath = '/' } = options;
 
-  let command = 'tar';
-
-  // Auto-detect compression
+  // Verified whole before anything is overwritten. A backup made with compress: false
+  // has a .gz name too, and is read as the plain tar file it is (dump-guard.js).
   if (backupFile.endsWith('.gz') || backupFile.endsWith('.tgz')) {
-    command += ' -xzf';
-  } else {
-    command += ' -xf';
+    return guardedFeed(backupFile, `tar -xf - -C ${shellQuote(targetPath)}`);
   }
-
-  command += ` ${shellQuote(backupFile)}`;
-  command += ` -C ${shellQuote(targetPath)}`;
-
-  return command;
+  return `tar -xf ${shellQuote(backupFile)} -C ${shellQuote(targetPath)}`;
 }
 
 /**
