@@ -20,7 +20,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -176,7 +176,7 @@ const until = async (test, ms = 20000) => { const end = Date.now() + ms; while (
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'hsf-'));
 const stops = [];
 try {
-  const secret = `SECRET${randomUUID()}`;
+  const secret = `SECRET${randomBytes(8).toString('hex')}`;
   const secretFile = path.join(scratch, 'outside');
   fs.writeFileSync(secretFile, secret, { mode: 0o644 });
 
