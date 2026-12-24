@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import ssh2 from 'ssh2';
-import { buildDeploymentStrategy } from '../src/deploy-helper.js';
+import { buildDeploymentStrategy, describeBackup } from '../src/deploy-helper.js';
 import { powershellQuote } from '../src/shell-quote.js';
 
 let checks = 0;
@@ -21,10 +21,9 @@ const copiesOf = file => fs.readdirSync(path.dirname(file)).filter(name => name.
 if (process.platform === 'win32') {
   // The three commands of a deploy, in the PowerShell that a Windows server runs them in.
   try {
-    const run = (command) => {
-      const script = `$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; ${command}`;
-      return spawnSync('powershell', ['-NoProfile', '-OutputFormat', 'Text', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { encoding: 'utf8' });
-    };
+    const words = command => ['-NoProfile', '-OutputFormat', 'Text', '-EncodedCommand', Buffer.from(
+      `$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; ${command}`, 'utf16le').toString('base64')];
+    const run = command => spawnSync('powershell', words(command), { encoding: 'utf8' });
     const folder = path.join(home, `it's [1] a folder with a long name ${'x'.repeat(60)}`);
     fs.mkdirSync(folder);
     const target = path.join(folder, 'app.conf').replaceAll('\\', '/');
@@ -48,11 +47,17 @@ if (process.platform === 'win32') {
     ok('Windows PowerShell keeps a copy, replaces the file and removes the temporary one');
 
     // A file that another program holds open cannot be copied.
-    const holder = spawn('powershell', ['-NoProfile', '-Command', `$f=[IO.File]::Open(${powershellQuote(target)},'Open','ReadWrite','None'); 'held'; Start-Sleep 60`]);
-    await new Promise(resolve => holder.stdout.once('data', resolve));
+    const holder = spawn('powershell', words(`$ErrorActionPreference='Stop'; $held=[IO.File]::Open(${powershellQuote(target)},'Open','ReadWrite','None'); [Console]::Out.WriteLine('held'); Start-Sleep 60; $held.Close()`));
+    const heard = await new Promise((resolve) => {
+      let text = '';
+      for (const stream of [holder.stdout, holder.stderr]) stream.on('data', (data) => { text += data; if (/held/.test(text)) resolve('held'); });
+      holder.on('close', () => resolve(text));
+    });
+    assert.equal(heard, 'held');
     const locked = run(buildDeploymentStrategy(target, { platform: 'windows' }).steps[0].command);
     holder.kill();
-    assert.notEqual(locked.status, 0, 'a copy that failed is a failure');
+    assert.notEqual(locked.status, 0, `a copy that failed is a failure: ${JSON.stringify({ ...locked, copies: copiesOf(target) })}`);
+    assert.match(describeBackup(target, { ...locked, code: locked.status }), /^⚠️ backup: no copy of /);
     ok('Windows PowerShell reports a copy that failed');
   } finally {
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
