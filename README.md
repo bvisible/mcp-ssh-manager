@@ -25,7 +25,7 @@
 [![Desktop app downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fbvisible%2Fmcp-ssh-manager%2Fstats%2Fdesktop.json&style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/latest)
 [![GitHub stars](https://img.shields.io/github/stars/bvisible/mcp-ssh-manager?style=flat-square&color=c04500)](https://github.com/bvisible/mcp-ssh-manager/stargazers)
 [![MCP Toplist](https://mcptoplist.com/badge/io.github.bvisible%2Fmcp-ssh-manager.svg)](https://mcptoplist.com/server/io.github.bvisible%2Fmcp-ssh-manager)
-[![Version](https://img.shields.io/badge/release-4.5.0-c04500?style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.5.0)
+[![Version](https://img.shields.io/badge/release-4.5.1-c04500?style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.5.1)
 [![Claude Code](https://img.shields.io/badge/Claude_Code-Compatible-5A67D8?style=flat-square&logo=anthropic)](https://claude.ai/code)
 [![OpenAI Codex](https://img.shields.io/badge/OpenAI_Codex-Compatible-00A67E?style=flat-square&logo=openai)](https://openai.com/codex)
 [![MCP](https://img.shields.io/badge/MCP-Server-orange?style=flat-square)](https://modelcontextprotocol.io)
@@ -58,9 +58,9 @@ An MCP SSH server is the most dangerous tool you can hand an agent: a shell on m
 
 ## Choose your workspace
 
-**Desktop application (`4.5.0`):** one installation with its own runtime,
+**Desktop application (`4.5.1`):** one installation with its own runtime,
 terminal, file browser and server settings. No separate Node.js or npm
-installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.5.0):
+installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.5.1):
 
 | Platform | File | Signature |
 |---|---|---|
@@ -68,7 +68,7 @@ installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases
 | Windows x64 / arm64 | `…-setup.exe` | **Not code-signed yet.** Windows shows *"Windows protected your PC"*: *More info → Run anyway*. Check the file against the SHA-256 in `release-manifest-win32.json` on the release (`ssh-manager app` does it for you). Signing comes in a later release. |
 | Linux x64 | `.deb`, `.AppImage` | Unsigned, as Linux packages usually are |
 
-**Already using npm / the CLI?** `npm update -g mcp-ssh-manager` brings 4.5.0,
+**Already using npm / the CLI?** `npm update -g mcp-ssh-manager` brings 4.5.1,
 and the V4 engine runs without an interface, from your existing `.env`, TOML or
 process variables — no automatic import, no forced wizard, no approval prompt
 unless you enable one per server. The one behaviour that tightens is **SSH
@@ -738,6 +738,8 @@ The hero animation ships twice, light and dark, swapped by `<picture>` on `prefe
 ---
 
 ## What's new
+
+**[4.5.1](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.5.1) — a security fix: `ssh_db_query` reads the names in a query as the database reads them.** The functions it refuses were looked for in the text of the query, so `U&"pg_read\005ffile"`, a name put together inside `query_to_xml` or `crosstab`, or MariaDB's `load_fıle` went through, and some functions that act despite a read-only transaction were not refused ([GHSA-f7v3-cqp6-jrxw](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-f7v3-cqp6-jrxw), reported by wei303bc1). An ordinary `crosstab('SELECT …')` still answers. Give the tool [a database account that can only read](docs/SECURITY_MODES.md#what-a-query-can-reach). Also: `ssh_deploy` makes the backup it announces, with `sudo` and on Windows, and says when there is none; and three fixes by @abhiishek-sharma: deploying to Windows ([#231](https://github.com/bvisible/mcp-ssh-manager/issues/231), reported by @austempest), the `filter` of `ssh_process_manager`, and restoring an uncompressed files backup.
 
 **[4.5.0](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.5.0) — the desktop application follows an engine on another machine.** *Options → Remote engine*: choose the SSH server, paste the link `ssh-manager control` printed there. Its approval requests reach you as notifications on your own machine, and its interface opens in a window of its own. The control plane still listens on `127.0.0.1` only, the application reaches it through SSH ([#229](https://github.com/bvisible/mcp-ssh-manager/issues/229), asked by @rortonuk). Nothing changes until you connect. Also: the Waiting page shows a request raised while its connection was down.
 
