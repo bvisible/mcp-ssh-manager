@@ -1,0 +1,20 @@
+# The control plane of MCP SSH Manager, for an engine that runs in another container.
+# How to use it: docs/DOCKER.md
+services:
+  ssh-manager-control:
+    image: node:22-slim
+    container_name: ssh-manager-control
+    command: npx -y -p mcp-ssh-manager@4 ssh-manager control --port 8722
+    # The control plane listens on 127.0.0.1 only. On the host's network, that is the host itself,
+    # where the desktop application arrives over SSH. No port is published.
+    network_mode: host
+    init: true
+    restart: unless-stopped
+    environment:
+      # In the shared folder, so that a server's key is still known when a container is recreated.
+      SSH_MANAGER_KNOWN_HOSTS: /root/.ssh-manager/known_hosts
+      # Restart with the version already installed, without waiting for the npm registry.
+      NPM_CONFIG_PREFER_OFFLINE: "true"
+    volumes:
+      # The folder the engine uses too: servers, approvals, and the socket between the two.
+      - ${SSH_MANAGER_DATA:-./ssh-manager}:/root/.ssh-manager

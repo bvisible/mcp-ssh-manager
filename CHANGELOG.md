@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SSH_LOG_MAX_MB` sets that limit; `0` means none, as before. A file you name with `SSH_LOG_FILE` has no limit unless you
   set one, since it may have a rotation of its own.
+- A [guide to running the engine in Docker](docs/DOCKER.md), with a Compose file for the control plane. It needs neither a
+  published port nor a relay ([#229](https://github.com/bvisible/mcp-ssh-manager/issues/229)).
 
 ## [4.6.0] - 2026-12-25
 
