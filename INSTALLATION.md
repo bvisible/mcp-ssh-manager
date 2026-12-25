@@ -147,6 +147,11 @@ export SSH_LOG_LEVEL="INFO"
 # Optional: keep the engine silent on stderr, for a client that draws a terminal
 # interface on it. The log file (SSH_LOG_FILE) still receives the log lines.
 export SSH_LOG_STDERR=false
+
+# Optional: how large ~/.ssh-manager/ssh-manager.log may get, in MB, before it
+# starts again (10 by default, 0 for no limit). The part before is kept beside it
+# as ssh-manager.log.1. A file named with SSH_LOG_FILE has no limit unless this is set.
+export SSH_LOG_MAX_MB=10
 ```
 
 ## 📦 Project Scope Installation

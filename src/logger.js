@@ -68,6 +68,78 @@ function redactSecrets(value, seen = new WeakSet()) {
   return out;
 }
 
+// How large the log in the manager home gets before it starts again.
+const DEFAULT_LOG_LIMIT_MB = 10;
+
+/**
+ * The limit, in bytes, for the log in use; 0 for none. A file the user named
+ * with SSH_LOG_FILE may have its own rotation, or be kept on purpose, so it has
+ * a limit only when SSH_LOG_MAX_MB sets one.
+ * @returns {number}
+ */
+function logLimit() {
+  const set = process.env.SSH_LOG_MAX_MB?.trim();
+  const megabytes = set ? Number(set) : NaN;
+  if (Number.isFinite(megabytes) && megabytes >= 0) return megabytes * 1024 * 1024;
+  return process.env.SSH_LOG_FILE ? 0 : DEFAULT_LOG_LIMIT_MB * 1024 * 1024;
+}
+
+/**
+ * Start the log again once it has reached `limit`, keeping the part before it
+ * as `<log>.1`. Every engine of the machine appends to this file, one per
+ * client, and each opens it by name for each line: renaming it loses nothing.
+ * @param {string} log
+ * @param {number} limit - In bytes
+ */
+function restartLog(log, limit) {
+  if (fs.statSync(log).size < limit) return;
+  // The file itself, so that a link to it stays a link.
+  const file = fs.realpathSync(log);
+  if (!fs.statSync(file).isFile()) return;
+
+  // One engine at a time: a second one, late by a moment, would put the new and
+  // nearly empty log in the place of the part just kept. Nobody waits for this;
+  // the others go on writing.
+  const lock = `${file}.lock`;
+  try {
+    fs.closeSync(fs.openSync(lock, 'wx', 0o600));
+  } catch (error) {
+    // Held for milliseconds, so an old one is what a killed engine left behind.
+    if (error.code === 'EEXIST' && Math.abs(Date.now() - fs.statSync(lock).mtimeMs) > 60_000) fs.rmSync(lock);
+    return;
+  }
+  try {
+    const { size } = fs.statSync(file);
+    if (size < limit) return;
+    fs.renameSync(file, `${file}.1`);
+    // Left by a version without a limit, it can be any size: keep its end.
+    if (size > 2 * limit) keepEnd(`${file}.1`, size, limit);
+  } finally {
+    fs.rmSync(lock, { force: true });
+  }
+}
+
+/**
+ * Cut a log to its last whole lines, at most `limit` bytes of them.
+ * @param {string} file
+ * @param {number} size - Its size now
+ * @param {number} limit
+ */
+function keepEnd(file, size, limit) {
+  const end = Buffer.alloc(Math.floor(limit));
+  const source = fs.openSync(file, 'r');
+  let read;
+  try { read = fs.readSync(source, end, 0, end.length, size - end.length); } finally { fs.closeSync(source); }
+  const temporary = `${file}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(temporary, end.subarray(end.indexOf('\n[') + 1, read), { mode: 0o600 });
+    fs.renameSync(temporary, file);
+  } catch (error) {
+    fs.rmSync(temporary, { force: true });
+    throw error;
+  }
+}
+
 class Logger {
   constructor() {
     // Set log level from environment variable
@@ -204,7 +276,13 @@ class Logger {
     // run on remote servers.
     try {
       const file = this.logFile;
-      if (file) fs.appendFileSync(file, formatted.file + '\n', { mode: 0o600 });
+      if (file) {
+        const limit = logLimit();
+        // Absent on the first line, or a folder nothing can be renamed in: the
+        // log then goes on as it is.
+        if (limit) try { restartLog(file, limit); } catch { /* append anyway */ }
+        fs.appendFileSync(file, formatted.file + '\n', { mode: 0o600 });
+      }
     } catch (error) {
       // Ignore file write errors
     }
@@ -327,7 +405,10 @@ class Logger {
     this.commandHistory = [];
     try {
       if (this.historyFile) fs.writeFileSync(this.historyFile, '[]', { mode: 0o600 });
-      if (this.logFile) fs.writeFileSync(this.logFile, '', { mode: 0o600 });
+      if (this.logFile) {
+        fs.writeFileSync(this.logFile, '', { mode: 0o600 });
+        if (logLimit()) fs.rmSync(`${fs.realpathSync(this.logFile)}.1`, { force: true });
+      }
       this.info('Logs and history cleared');
     } catch (error) {
       this.error('Failed to clear logs', { error: error.message });

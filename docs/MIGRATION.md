@@ -289,7 +289,7 @@ Three ways out, in order of preference:
 | Recovery file | wherever you put it | saved servers and credentials, under your passphrase |
 | Groups | `~/.ssh-manager/groups.json` | shared by npm, CLI and desktop |
 | Hooks, aliases, profile | `~/.ssh-manager/hooks.json`, `command-aliases.json`, `server-aliases.json`, `profile` | written only when you change one (since 3.8.6) |
-| Logs | `~/.ssh-manager/ssh-manager.log`, `command-history.json`, `errors.log` (0600) | only when `~/.ssh-manager` exists; `SSH_LOG_FILE` / `SSH_HISTORY_FILE` override |
+| Logs | `~/.ssh-manager/ssh-manager.log`, `command-history.json`, `errors.log` (0600) | only when `~/.ssh-manager` exists; `SSH_LOG_FILE` / `SSH_HISTORY_FILE` override. `ssh-manager.log` starts again at 10 MB, the part before kept as `ssh-manager.log.1`; `SSH_LOG_MAX_MB` changes that, `0` for no limit |
 
 `SSH_MANAGER_HOME` overrides the state directory; `SSH_GROUPS_FILE` overrides
 just the groups file. An existing package-local `.server-groups.json` is read

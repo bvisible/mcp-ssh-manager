@@ -87,7 +87,11 @@ const userData = app.getPath('userData');
 // Electron does not create this until something asks it to, and the logger
 // appends without making directories.
 fs.mkdirSync(userData, { recursive: true });
-process.env.SSH_LOG_FILE ||= path.join(userData, 'ssh-manager.log');
+if (!process.env.SSH_LOG_FILE) {
+  process.env.SSH_LOG_FILE = path.join(userData, 'ssh-manager.log');
+  // The engine leaves a file named this way alone unless told otherwise.
+  process.env.SSH_LOG_MAX_MB ||= '10';
+}
 process.env.SSH_HISTORY_FILE ||= path.join(userData, 'command-history.json');
 
 // node-pty is CommonJS with a native binding; `import` of a .node through the

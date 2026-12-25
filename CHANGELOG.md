@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The engine's log no longer grows without end. At 10 MB, `ssh-manager.log` starts again and the part before it is kept
+  beside it as `ssh-manager.log.1`, so the two together stay around 20 MB. A log that is already larger is cut to its
+  newest 10 MB, once, the first time this version writes to it: copy it first if you want to keep all of it. The desktop
+  application's own log follows the same rule.
+
+### Added
+
+- `SSH_LOG_MAX_MB` sets that limit; `0` means none, as before. A file you name with `SSH_LOG_FILE` has no limit unless you
+  set one, since it may have a rotation of its own.
+
 ## [4.6.0] - 2026-12-25
 
 ### Added
