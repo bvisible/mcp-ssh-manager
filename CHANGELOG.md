@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.6.0] - 2026-12-25
+
 ### Added
 
 - The desktop application can be **paired with an engine on another machine**, and then finds it again by itself after a
@@ -24,6 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ssh_deploy` keeps every backup when the same file is deployed twice within one second. The second copy took the
   name of the first and replaced it, so the file as it was before both deploys was lost; and since 4.5.1, a second
   copy that failed removed the first. A name already taken now gets `_2`, `_3` and so on.
+
+### Changed
+
+- Dependencies: hono 4.13.28 in the engine, and semver 7.8.6 in the desktop application, whose updater asked for a
+  version open to a denial of service through a crafted version range
+  ([GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)). The updater never reads a range, only
+  plain versions, so the application was not exposed.
 
 ## [4.5.1] - 2026-12-24
 
