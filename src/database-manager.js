@@ -527,7 +527,7 @@ export function checkMongoFilter(query) {
  * @param {string} query
  * @returns {string} The same filter, on one line
  */
-export function readMongoFilter(query) {
+function readMongoFilter(query) {
   const text = String(query);
   let i = 0;
   const fail = (what) => {
