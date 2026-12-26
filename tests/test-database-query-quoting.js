@@ -126,10 +126,10 @@ test('PostgreSQL: each statement is a single-quoted -c argument, never psql\'s i
 // --- MongoDB ---
 
 test('MongoDB: find script carried via heredoc, not --eval "..."', () => {
-  const query = '{name: "a`b`c"}';
+  const query = '{"name": "a`b`c"}';
   const cmd = buildMongoDBQueryCommand({ database: 'app', collection: 'users', query });
   const body = extractHeredocBody(cmd);
-  assertEqual(body, `db.getCollection("users").find(${query}).forEach(printjson)`, 'mongo body must embed query verbatim');
+  assertEqual(body, `db.getCollection("users").find(${query}).forEach(printjson)`, 'the filter is in the body, with the value untouched');
   assertTrue(!cmd.includes('--eval "'), 'must not interpolate query into --eval "..."');
 });
 

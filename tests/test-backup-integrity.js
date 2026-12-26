@@ -60,7 +60,7 @@ const gunzip = file => zlib.gunzipSync(fs.readFileSync(file)).toString('utf8');
 // ── the commands are one simple command of single-quoted words ──────────────
 {
   for (const command of [guardedDump("mysqldump 'db'", '/b/o ut.gz', true), guardedDump('x', '/b/o', false), guardedFeed('/b/in.gz', "mysql 'db'")]) {
-    assert.match(command, /^sh -c '(?:[^']|'\\'')*' sh '(?:[^']|'\\'')*'(?: '(?:[^']|'\\'')*')*(?: [01])?$/, command);
+    assert.match(command, /^sh -c '(?:[^']|'\\['\\!]')*' sh '(?:[^']|'\\['\\!]')*'(?: '(?:[^']|'\\['\\!]')*')*(?: [01])?$/, command);
   }
   ok('both guards are one simple command of single-quoted words, which any login shell accepts');
 }

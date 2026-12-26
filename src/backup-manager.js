@@ -7,7 +7,7 @@
 import path from 'path';
 import crypto from 'crypto';
 import { logger } from './logger.js';
-import { shellQuote, safeInteger, positional, databaseName } from './shell-quote.js';
+import { shellQuote, safeInteger, positional, pathOperand, databaseName } from './shell-quote.js';
 import { guardedDump, guardedFeed, mongoArchivePath } from './dump-guard.js';
 
 // Backup types
@@ -202,15 +202,17 @@ export function buildMongoDBDumpCommand(options) {
   if (database) command += ` --db ${shellQuote(database)}`;
 
   // Output directory (also read positionally by the commands that follow)
-  command += ` --out ${shellQuote(positional(outputDir, 'outputDir'))}`;
+  const dumpDir = pathOperand(outputDir, 'outputDir');
+  command += ` --out ${shellQuote(dumpDir)}`;
 
   // Compress the output directory
   if (compress) {
-    const archiveName = mongoArchivePath(outputDir);
+    const archiveName = mongoArchivePath(dumpDir);
     // dirname/basename receive the quoted value, so the substitution itself
-    // cannot be steered by the caller.
-    command += ` && tar -czf ${shellQuote(archiveName)} -C "$(dirname ${shellQuote(outputDir)})" "$(basename ${shellQuote(outputDir)})"`;
-    command += ` && rm -rf ${shellQuote(outputDir)}`;
+    // cannot be steered by the caller. Behind "./" the last part is a member of
+    // the archive for tar, never an option.
+    command += ` && tar -czf ${shellQuote(archiveName)} -C "$(dirname ${shellQuote(dumpDir)})" "./$(basename ${shellQuote(dumpDir)})"`;
+    command += ` && rm -rf ${shellQuote(dumpDir)}`;
   }
 
   return command;
@@ -241,7 +243,7 @@ export function buildFilesBackupCommand(options) {
   }
 
   // Output file
-  command += ` ${shellQuote(outputFile)}`;
+  command += ` ${shellQuote(pathOperand(outputFile, 'outputFile'))}`;
 
   // Exclude patterns
   for (const pattern of exclude) {
@@ -351,9 +353,9 @@ function buildMongoDBRestoreCommand(backupFile, options) {
 
   // Extract if compressed
   if (backupFile.endsWith('.tar.gz')) {
-    const extractDir = backupFile.replace('.tar.gz', '');
-    positional(backupFile, 'backupFile');
-    command = `tar -xzf ${shellQuote(backupFile)} -C "$(dirname ${shellQuote(backupFile)})" && `;
+    const archive = pathOperand(backupFile, 'backupFile');
+    const extractDir = archive.replace('.tar.gz', '');
+    command = `tar -xzf ${shellQuote(archive)} -C "$(dirname ${shellQuote(archive)})" && `;
     command += 'mongorestore';
 
     if (drop) command += ' --drop';
@@ -388,7 +390,7 @@ function buildFilesRestoreCommand(backupFile, options) {
   if (backupFile.endsWith('.gz') || backupFile.endsWith('.tgz')) {
     return guardedFeed(backupFile, `tar -xf - -C ${shellQuote(targetPath)}`);
   }
-  return `tar -xf ${shellQuote(backupFile)} -C ${shellQuote(targetPath)}`;
+  return `tar -xf ${shellQuote(pathOperand(backupFile, 'backupFile'))} -C ${shellQuote(targetPath)}`;
 }
 
 /**
@@ -425,7 +427,7 @@ export function buildSaveMetadataCommand(metadata, metadataPath) {
  * Build command to list backups from remote server
  */
 export function buildListBackupsCommand(backupDir = DEFAULT_BACKUP_DIR, type = null) {
-  let command = `find ${shellQuote(positional(backupDir, 'backupDir'))} -name '*.meta.json' -type f`;
+  let command = `find ${shellQuote(pathOperand(backupDir, 'backupDir'))} -name '*.meta.json' -type f`;
 
   if (type) {
     command += ` | grep ${shellQuote(`${type}_`)}`;
@@ -466,7 +468,7 @@ export function parseBackupsList(output) {
  */
 export function buildCleanupCommand(backupDir = DEFAULT_BACKUP_DIR, retentionDays = 7) {
   // Find backup files older than retention period and delete them
-  return `find ${shellQuote(positional(backupDir, 'backupDir'))} -name '*_*_*' -type f -mtime +${safeInteger(retentionDays, 7)} -delete`;
+  return `find ${shellQuote(pathOperand(backupDir, 'backupDir'))} -name '*_*_*' -type f -mtime +${safeInteger(retentionDays, 7)} -delete`;
 }
 
 /**

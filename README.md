@@ -25,7 +25,7 @@
 [![Desktop app downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fbvisible%2Fmcp-ssh-manager%2Fstats%2Fdesktop.json&style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/latest)
 [![GitHub stars](https://img.shields.io/github/stars/bvisible/mcp-ssh-manager?style=flat-square&color=c04500)](https://github.com/bvisible/mcp-ssh-manager/stargazers)
 [![MCP Toplist](https://mcptoplist.com/badge/io.github.bvisible%2Fmcp-ssh-manager.svg)](https://mcptoplist.com/server/io.github.bvisible%2Fmcp-ssh-manager)
-[![Version](https://img.shields.io/badge/release-4.6.0-c04500?style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.6.0)
+[![Version](https://img.shields.io/badge/release-4.6.1-c04500?style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.6.1)
 [![Claude Code](https://img.shields.io/badge/Claude_Code-Compatible-5A67D8?style=flat-square&logo=anthropic)](https://claude.ai/code)
 [![OpenAI Codex](https://img.shields.io/badge/OpenAI_Codex-Compatible-00A67E?style=flat-square&logo=openai)](https://openai.com/codex)
 [![MCP](https://img.shields.io/badge/MCP-Server-orange?style=flat-square)](https://modelcontextprotocol.io)
@@ -58,9 +58,9 @@ An MCP SSH server is the most dangerous tool you can hand an agent: a shell on m
 
 ## Choose your workspace
 
-**Desktop application (`4.6.0`):** one installation with its own runtime,
+**Desktop application (`4.6.1`):** one installation with its own runtime,
 terminal, file browser and server settings. No separate Node.js or npm
-installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.6.0):
+installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.6.1):
 
 | Platform | File | Signature |
 |---|---|---|
@@ -68,7 +68,7 @@ installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases
 | Windows x64 / arm64 | `…-setup.exe` | **Not code-signed yet.** Windows shows *"Windows protected your PC"*: *More info → Run anyway*. Check the file against the SHA-256 in `release-manifest-win32.json` on the release (`ssh-manager app` does it for you). Signing comes in a later release. |
 | Linux x64 | `.deb`, `.AppImage` | Unsigned, as Linux packages usually are |
 
-**Already using npm / the CLI?** `npm update -g mcp-ssh-manager` brings 4.6.0,
+**Already using npm / the CLI?** `npm update -g mcp-ssh-manager` brings 4.6.1,
 and the V4 engine runs without an interface, from your existing `.env`, TOML or
 process variables — no automatic import, no forced wizard, no approval prompt
 unless you enable one per server. The one behaviour that tightens is **SSH
@@ -740,6 +740,8 @@ The hero animation ships twice, light and dark, swapped by `<picture>` on `prefe
 ---
 
 ## What's new
+
+**[4.6.1](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.6.1) — four security fixes, reported by @reyyanxahmed.** A MongoDB filter given to `ssh_db_query` could hide code in a regular expression ([GHSA-h8m2-qh43-84r8](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-h8m2-qh43-84r8)): what is sent is now written from the values that were read. On an account whose login shell is **fish**, a crafted value or command could run another one ([GHSA-3rg9-2f73-2843](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-3rg9-2f73-2843)): the quoting now means the same in every login shell. Both also reached `readonly` and `restricted` servers. From a Mac, or with rsync before 3.2.4, a remote path of `ssh_sync` could run a command on the target ([GHSA-5473-m7mp-jw9g](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-5473-m7mp-jw9g)). And three names were read as something else: a MongoDB database `notes.js`, a backup folder `!`, a dump named like an option ([GHSA-r6x9-5q4c-qqmf](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-r6x9-5q4c-qqmf)). Also: the engine's log stays around 20 MB, and a [guide to Docker](docs/DOCKER.md).
 
 **[4.6.0](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.6.0) — pair the desktop application with an engine on another machine, once.** 4.5.0 let the application follow an engine elsewhere, but asked for a new link each time that engine or the application restarted. Tick *Pair this application with the engine* when you connect, and the application finds it again by itself ([#229](https://github.com/bvisible/mcp-ssh-manager/issues/229), asked by @rortonuk). The engine must start on the same port each time (`ssh-manager control --port 8722`). `ssh-manager control --paired` lists the paired applications, `--unpair <id|all>` removes them. Nothing changes if you do not tick the box. Also: `ssh_deploy` keeps every backup when the same file is deployed twice within one second.
 

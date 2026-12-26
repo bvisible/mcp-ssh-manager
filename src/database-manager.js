@@ -12,7 +12,7 @@ export const DB_TYPES = {
 
 // A single quote character as a constant, so shellQuote()'s escaping stays
 // readable under the repo's single-quote lint style.
-import { shellQuote, positional, databaseName } from './shell-quote.js';
+import { shellQuote, positional, pathOperand, databaseName } from './shell-quote.js';
 import { guardedDump, guardedFeed, mongoArchivePath } from './dump-guard.js';
 export { shellQuote, mongoArchivePath };
 
@@ -115,11 +115,13 @@ export function buildMongoDBDumpCommand(options) {
     }
   }
 
-  command += ` --out ${shellQuote(outputDir)}`;
+  // Behind "./" the dump folder is a member of the archive for tar, never an option.
+  const dumpDir = pathOperand(outputDir, 'outputFile');
+  command += ` --out ${shellQuote(dumpDir)}`;
 
   if (compress) {
-    command += ` && tar -czf ${shellQuote(mongoArchivePath(outputDir))} -C "$(dirname ${shellQuote(outputDir)})" "$(basename ${shellQuote(outputDir)})"`;
-    command += ` && rm -rf ${shellQuote(outputDir)}`;
+    command += ` && tar -czf ${shellQuote(mongoArchivePath(dumpDir))} -C "$(dirname ${shellQuote(dumpDir)})" "./$(basename ${shellQuote(dumpDir)})"`;
+    command += ` && rm -rf ${shellQuote(dumpDir)}`;
   }
 
   return command;
@@ -197,9 +199,9 @@ export function buildMongoDBRestoreCommand(options) {
   let command = '';
 
   if (inputPath.endsWith('.tar.gz')) {
-    const extractDir = inputPath.replace('.tar.gz', '');
-    positional(inputPath, 'inputPath');
-    command = `tar -xzf ${shellQuote(inputPath)} -C "$(dirname ${shellQuote(inputPath)})" && `;
+    const archive = pathOperand(inputPath, 'inputPath');
+    const extractDir = archive.replace('.tar.gz', '');
+    command = `tar -xzf ${shellQuote(archive)} -C "$(dirname ${shellQuote(archive)})" && `;
     command += 'mongorestore';
     if (drop) command += ' --drop';
     if (host) command += ` --host ${shellQuote(host)}`;
@@ -459,24 +461,33 @@ export function buildMongoDBQueryCommand(options) {
   // raw, so `{}).forEach(printjson); db.dropDatabase(); db.x.find({` ran on a
   // tool documented as read-only (GHSA-q37w-vhpx-q5q9). The collection now
   // travels as a string literal, and the query must parse as a plain filter
-  // document: literals and a few type constructors, never code.
-  const filter = query && query.trim() ? checkMongoFilter(query) : '{}';
-  const script = `db.getCollection(${jsString(collection)}).find(${filter}).forEach(printjson)`;
+  // document: literals and a few type constructors, never code. What is sent is
+  // written from the values read there, never the caller's text.
+  const filter = query && query.trim() ? readMongoFilter(query) : '{}';
+  const script = `db.getCollection(${collectionName(collection)}).find(${filter}).forEach(printjson)`;
   command += ` --quiet${buildHeredoc(script)}`;
 
   return command;
 }
 
 /**
- * A JavaScript string literal for any text. JSON.stringify leaves U+2028 and
- * U+2029 raw, which older JavaScript engines read as line breaks.
- * @param {any} value
+ * A string of the script sent to the mongo shell. A quote, a line separator or a
+ * control character inside it is always written as an escape, so that where the
+ * string ends does not depend on which shell or JavaScript engine reads it.
+ * @param {string} body - Characters and escapes, as between the quotes of a literal
  */
-function jsString(value) {
+const scriptString = body => `"${body.replace(/["'\u0000-\u001f\u007f\u2028\u2029]/g, unicodeEscape)}"`; // eslint-disable-line no-control-regex
+/** @param {string} character */
+const unicodeEscape = character => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`;
+/** The same for a plain text, where a backslash is a character like another. @param {string} text */
+const scriptText = text => scriptString(text.replace(/\\/g, '\\u005c'));
+
+/** @param {any} value */
+function collectionName(value) {
   if (typeof value !== 'string' || !value || value.includes('\0')) {
     throw new Error('A MongoDB collection name must be a non-empty string');
   }
-  return JSON.stringify(value).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+  return scriptText(value);
 }
 
 // Constructors a filter document may call, as the mongo shell spells them.
@@ -488,17 +499,35 @@ const MONGO_CONSTRUCTORS = new Set([
 const MONGO_CODE_OPERATORS = new Set(['$where', '$function', '$accumulator']);
 
 /**
- * Check that a MongoDB query is a filter document and nothing else, and
- * return it unchanged. Accepted: JSON, or the mongo shell's relaxed form
+ * Check that a MongoDB query is a filter document and nothing else, and return it
+ * unchanged. See readMongoFilter() for what is accepted.
+ * @param {string} query
+ * @returns {string}
+ */
+export function checkMongoFilter(query) {
+  readMongoFilter(query);
+  return String(query).trim();
+}
+
+/**
+ * Read a MongoDB query as a filter document and nothing else, and write it again
+ * from the values that were read. Accepted: JSON, or the mongo shell's relaxed form
  * (unquoted keys, single-quoted strings, regex literals, ObjectId("…") and
  * the other constructors above). Refused: anything that is code — function
  * calls outside that list, property access, operators, statements — and the
  * operators that evaluate JavaScript on the server ($where, $function,
  * $accumulator), which a read-only tool has no use for.
+ *
+ * Up to 4.6.0 the caller's text itself was sent, so wherever this reader and the
+ * shell's JavaScript engine disagreed, the shell ran what was read here as data: a
+ * "/" inside the [...] of a regular expression, or one that starts with "/*"
+ * (GHSA-h8m2-qh43-84r8). What is written here has one reading: a single line of
+ * names, numbers, punctuation and double-quoted strings, a regular expression
+ * being RegExp("…").
  * @param {string} query
- * @returns {string}
+ * @returns {string} The same filter, on one line
  */
-export function checkMongoFilter(query) {
+export function readMongoFilter(query) {
   const text = String(query);
   let i = 0;
   const fail = (what) => {
@@ -515,106 +544,127 @@ export function checkMongoFilter(query) {
   // as JavaScript, which decodes \u0024, \x24, \u{24}, \44 and a backslash before a line break into other
   // characters ("\u0024where" is `$where`; GHSA-mpp8-4j3q-mc28). A key therefore may not carry an escape
   // other than the three that stand for themselves: a quote and the backslash. A value is data, whichever
-  // way it is spelled.
+  // way it is spelled: its escapes are kept, except those of a quote, of the backslash and of a line break.
   const string = (isKey = false) => {
     const quote = text[i];
-    let value = '';
+    let name = '';
+    let body = '';
     i++;
     while (i < text.length && text[i] !== quote) {
       if (text[i] === '\n' || text[i] === '\r') fail('a line break inside a string');
       if (text[i] === '\\') {
-        if (isKey && !/^["'\\]$/.test(text[i + 1] ?? '')) fail('an escape sequence in a key (only \\\\, \\" and \\\' are accepted there)');
-        value += text[i + 1];
+        const next = text[i + 1] ?? '';
+        if (isKey && !/^["'\\]$/.test(next)) fail('an escape sequence in a key (only \\\\, \\" and \\\' are accepted there)');
+        if (/^["']$/.test(next)) body += next;
+        else if (next === '\\') body += '\\u005c';
+        else if (!/^[\n\r\u2028\u2029]$/.test(next)) body += `\\${next}`;
+        name += next;
         i += 2;
         continue;
       }
-      value += text[i++];
+      name += text[i];
+      body += text[i++];
     }
     if (i >= text.length) fail('an unterminated string');
     i++;
-    return value;
+    return { name, code: scriptString(body) };
   };
   const number = () => {
     const m = /^-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?/.exec(text.slice(i));
-    if (!m) return false;
+    if (!m) return null;
     i += m[0].length;
-    return true;
+    return m[0];
   };
+  // Read as JavaScript does: "/*" opens a comment, a line separator ends the line, and a "/" inside [...] is
+  // a character like another.
+  const regex = () => {
+    const m = /^\/(?!\*)((?:\\[^\n\r\u2028\u2029]|\[(?:\\[^\n\r\u2028\u2029]|[^\]\\\n\r\u2028\u2029])*\]|[^/\\[\n\r\u2028\u2029])+)\/([gimsuy]*)/.exec(text.slice(i));
+    if (!m) return fail('an invalid regular expression');
+    i += m[0].length;
+    return `RegExp(${scriptText(m[1])}${m[2] ? `, "${m[2]}"` : ''})`;
+  };
+  /** @returns {string} */
   const value = () => {
     skip();
     const ch = text[i];
     if (ch === '{') return object();
     if (ch === '[') return array();
-    if (ch === '"' || ch === '\'') { string(); return; }
-    if (ch === '/') {
-      const m = /^\/(?:\\.|[^/\\\n])+\/[gimsuy]*/.exec(text.slice(i));
-      if (!m) fail('an invalid regular expression');
-      i += m[0].length;
-      return;
-    }
-    if (number()) return;
+    if (ch === '"' || ch === '\'') return string().code;
+    if (ch === '/') return regex();
+    const digits = number();
+    if (digits !== null) return digits;
     const start = i;
     let name = identifier();
-    if (name === 'new') { skip(); name = identifier(); }
-    if (name === 'true' || name === 'false' || name === 'null' || name === 'undefined') return;
+    const isNew = name === 'new';
+    if (isNew) { skip(); name = identifier(); }
+    if (!isNew && (name === 'true' || name === 'false' || name === 'null' || name === 'undefined')) return name;
     if (name && MONGO_CONSTRUCTORS.has(name)) {
+      const args = [];
       skip();
       if (text[i] !== '(') fail(`${name} without arguments`);
       i++;
       skip();
       while (text[i] !== ')') {
         skip();
-        if (text[i] === '"' || text[i] === '\'') string();
-        else if (!number()) fail(`an argument to ${name} that is not a string or a number`);
+        const arg = text[i] === '"' || text[i] === '\'' ? string().code : number();
+        if (arg === null) fail(`an argument to ${name} that is not a string or a number`);
+        args.push(arg);
         skip();
-        if (text[i] === ',') { i++; continue; }
+        if (text[i] === ',') { i++; skip(); continue; }
         if (text[i] !== ')') fail(`an unterminated ${name}(`);
       }
       i++;
-      return;
+      return `${isNew ? 'new ' : ''}${name}(${args.join(', ')})`;
     }
     i = start;
-    fail(name ? `"${name}", which is not a value` : 'something that is not a value');
+    return fail(name ? `"${name}", which is not a value` : 'something that is not a value');
   };
   const key = () => {
     skip();
     const ch = text[i];
-    const name = ch === '"' || ch === '\'' ? string(true) : identifier() ?? (number() ? '' : fail('a key that is not a name'));
+    const quoted = ch === '"' || ch === '\'' ? string(true) : null;
+    const name = quoted ? quoted.name : identifier();
+    if (name === null) return number() ?? fail('a key that is not a name');
     if (MONGO_CODE_OPERATORS.has(name)) fail(`${name}, which runs JavaScript on the server`);
+    return quoted ? quoted.code : scriptText(name);
   };
   const object = () => {
+    const members = [];
     i++;
     skip();
     while (text[i] !== '}') {
-      key();
+      const name = key();
       skip();
       if (text[i] !== ':') fail('a missing ":"');
       i++;
-      value();
+      members.push(`${name}: ${value()}`);
       skip();
       if (text[i] === ',') { i++; skip(); continue; }
       if (text[i] !== '}') fail('a missing "," or "}"');
     }
     i++;
+    return `{${members.join(', ')}}`;
   };
   const array = () => {
+    const items = [];
     i++;
     skip();
     while (text[i] !== ']') {
-      value();
+      items.push(value());
       skip();
       if (text[i] === ',') { i++; skip(); continue; }
       if (text[i] !== ']') fail('a missing "," or "]"');
     }
     i++;
+    return `[${items.join(', ')}]`;
   };
 
   skip();
   if (text[i] !== '{') fail('no opening "{"');
-  object();
+  const filter = object();
   skip();
   if (i < text.length) fail('text after the filter');
-  return text.trim();
+  return filter;
 }
 
 // Words a read-only SELECT has no business containing. The statement verbs

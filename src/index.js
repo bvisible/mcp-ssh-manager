@@ -54,7 +54,7 @@ import {
 } from './profile-loader.js';
 import { logger } from './logger.js';
 import { parseRsyncStats } from './rsync-stats.js';
-import { toRsyncLocalPath, rsyncOperands } from './rsync-path.js';
+import { toRsyncLocalPath, rsyncOperands, checkRemotePath, localRsyncEscapesPaths } from './rsync-path.js';
 import {
   createSession,
   getSession,
@@ -461,8 +461,10 @@ async function execCommandWithTimeout(ssh, command, options = {}, timeoutMs = 30
       throw error;
     }
   } else {
-    // No timeout or very long timeout, execute normally
-    return ssh.execCommand(command, { ...options, timeout: timeoutMs });
+    // No timeout or very long timeout, execute normally. Nothing is around the
+    // command then: where commands are checked, SSHManager keeps a login shell that
+    // is not a POSIX one from reading it by its own rules.
+    return ssh.execCommand(command, { ...options, asTyped: true, timeout: timeoutMs });
   }
 }
 
@@ -1144,6 +1146,8 @@ registerToolConditional(
       // The operands also go behind "--" (rsyncOperands), whatever gets past this.
       positional(direction === 'push' ? cleanSource : cleanDest, 'local path');
       positional(direction === 'push' ? cleanDest : cleanSource, 'remote path');
+      // And the remote one goes through the shell of the target, unescaped with some versions of rsync.
+      checkRemotePath(direction === 'push' ? cleanDest : cleanSource, localRsyncEscapesPaths);
 
       // Build rsync command. A pull is -a without -l: the far side chooses what
       // it sends, and rsync writes through a link it has just been sent, so out

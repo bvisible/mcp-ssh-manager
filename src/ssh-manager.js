@@ -3,7 +3,8 @@ import { FilteredAgent } from './filtered-agent.js';
 import fs from 'fs';
 import { trustedHostKeyAlgorithms, verifyHostKey } from './ssh-key-manager.js';
 import { logger } from './logger.js';
-import { shellPath } from './shell-quote.js';
+import { shellPath, forAnyLoginShell } from './shell-quote.js';
+import { commandsAreChecked } from './policy.js';
 import { expandHomePath } from './config-paths.js';
 
 // Validate liveness-probe output across shells (bash, cmd.exe, PowerShell).
@@ -324,13 +325,26 @@ class SSHManager {
     return announcesAgent(this.config) ? { env: { AI_AGENT: AGENT_NAME } } : {};
   }
 
+  /**
+   * What goes to the login shell for a command. Where commands are checked, what
+   * was read has to be what runs, and that shell may read a line another way than
+   * sh (fish, csh). A command as the caller typed it always goes through sh there;
+   * one built by a tool holds only quoted words, which leaves the line breaks.
+   * @param {string} line
+   * @param {boolean} [asTyped]
+   */
+  lineToSend(line, asTyped = false) {
+    if (this.config.platform === 'windows' || !commandsAreChecked(this.config)) return line;
+    return asTyped || /[\r\n]/.test(line) ? forAnyLoginShell(line) : line;
+  }
+
   async execCommand(command, options = {}) {
     if (!this.connected) {
       throw new Error('Not connected to SSH server');
     }
 
-    const { timeout = 30000, cwd, rawCommand = false, stdin = null, onStdout, onStderr } = options;
-    const fullCommand = (cwd && !rawCommand) ? `cd -- ${shellPath(cwd)} && ${command}` : command;
+    const { timeout = 30000, cwd, rawCommand = false, asTyped = false, stdin = null, onStdout, onStderr } = options;
+    const fullCommand = this.lineToSend((cwd && !rawCommand) ? `cd -- ${shellPath(cwd)} && ${command}` : command, asTyped);
 
     return new Promise((resolve, reject) => {
       let stdout = '';
@@ -448,7 +462,7 @@ class SSHManager {
     }
 
     const { cwd, onStdout, onStderr } = options;
-    const fullCommand = cwd ? `cd -- ${shellPath(cwd)} && ${command}` : command;
+    const fullCommand = this.lineToSend(cwd ? `cd -- ${shellPath(cwd)} && ${command}` : command);
 
     return new Promise((resolve, reject) => {
       this.client.exec(fullCommand, this.channelEnv(), (err, stream) => {

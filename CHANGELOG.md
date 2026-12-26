@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.6.1] - 2026-12-26
+
+### Security
+
+Four reports by @reyyanxahmed.
+
+- **`ssh_db_query` no longer runs code hidden in a MongoDB filter**
+  ([GHSA-h8m2-qh43-84r8](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-h8m2-qh43-84r8)). The filter was checked, then sent as it was typed. A regular expression that holds `[/`
+  or starts with `/*` ends at one place for the check and at another for the mongo shell, which then ran as code what had
+  been read as a string, on `readonly` and `restricted` servers too. The filter is now written again from the values that
+  were read, so the shell only gets those. Ordinary filters mean what they meant, and `/[/]etc/`, refused until now, is
+  accepted.
+- **A value or a command can no longer run another one when the account's login shell is fish**
+  ([GHSA-3rg9-2f73-2843](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-3rg9-2f73-2843)). Values are quoted for `sh`, where a backslash inside single quotes is a character like
+  another. fish reads it as an escape, so a crafted file name, database name or command could close its quotes early, on
+  `readonly` and `restricted` servers too. The quoting now means the same in `sh`, bash, zsh, ksh and fish, and in
+  csh and tcsh for a value without a line break. On a server where commands are checked or approved, a command with a timeout of 300000 ms or more goes through `sh` or
+  your own POSIX shell, never through fish or csh. Accounts that use bash, zsh or `sh` were not exposed.
+- **`ssh_sync` no longer lets a remote path run a command on the target**
+  ([GHSA-5473-m7mp-jw9g](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-5473-m7mp-jw9g)). rsync puts that path in a command line on the server. GNU rsync has escaped it since
+  3.2.4; the rsync of macOS and older ones do not. With those, a path that would start a command or add an option is
+  refused, and the message says so. `~`, `*`, `$HOME` and a space escaped by hand still work. With GNU rsync 3.2.4 or
+  later, nothing changes.
+- **Three names are no longer read as something else** ([GHSA-r6x9-5q4c-qqmf](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-r6x9-5q4c-qqmf)). A MongoDB database called `notes.js`
+  was run as a script by the mongo shell: a name with a dot, which MongoDB does not allow, is refused. A `backupDir` of
+  `!` made the clean-up of old backups search the login folder and delete files there. A dump whose file name starts with
+  `-` was read by `tar` as an option.
+
 ### Fixed
 
 - The engine's log no longer grows without end. At 10 MB, `ssh-manager.log` starts again and the part before it is kept

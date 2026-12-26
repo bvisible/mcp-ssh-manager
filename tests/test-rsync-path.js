@@ -173,7 +173,7 @@ const indexSource = fs.readFileSync(INDEX_PATH, 'utf8');
 
 assert.match(
   indexSource,
-  /import \{ toRsyncLocalPath, rsyncOperands \} from '\.\/rsync-path\.js';/,
+  /import \{ toRsyncLocalPath, rsyncOperands\b[^}]*\} from '\.\/rsync-path\.js';/,
   'src/index.js must import toRsyncLocalPath and rsyncOperands'
 );
 assert.match(

@@ -45,7 +45,7 @@ async function waitFor(predicate, ms = 8000) {
 // ── the launcher is one simple command of single-quoted words ───────────────
 {
   const wrapped = buildBackgroundCommand("echo 'it''s'; rm -rf \"$HOME\" `reboot` $(reboot)");
-  assert.match(wrapped, /^sh -c '(?:[^']|'\\'')*' sh '(?:[^']|'\\'')*'$/);
+  assert.match(wrapped, /^sh -c '(?:[^']|'\\['\\!]')*' sh '(?:[^']|'\\['\\!]')*'$/);
   assert.equal(parseBackgroundStart('4242 /tmp/ssh-manager-bg-AbC123\n')?.pid, 4242);
   assert.equal(parseBackgroundStart('noise\n77 /var/tmp/x y\n')?.logFile, '/var/tmp/x y');
   assert.equal(parseBackgroundStart('mktemp: failed\n'), null);

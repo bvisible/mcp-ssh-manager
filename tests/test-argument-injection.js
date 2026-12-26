@@ -29,7 +29,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import {
   buildMySQLDumpCommand, buildPostgreSQLDumpCommand, buildMySQLImportCommand, buildPostgreSQLImportCommand,
-  buildMongoDBRestoreCommand, buildMySQLListTablesCommand, buildPostgreSQLListTablesCommand,
+  buildMongoDBDumpCommand, buildMongoDBRestoreCommand, buildMySQLListTablesCommand, buildPostgreSQLListTablesCommand,
   buildMongoDBListCollectionsCommand, buildMySQLQueryCommand, buildPostgreSQLQueryCommand, buildMongoDBQueryCommand
 } from '../src/database-manager.js';
 import * as backup from '../src/backup-manager.js';
@@ -116,6 +116,29 @@ assert.throws(() => backup.getBackupFilePath('id', '--x'), refused, 'backup file
 assert.throws(() => buildDeploymentStrategy('--reference=/etc/passwd', {}), refused, 'deploy target');
 assert.throws(() => buildServiceStatusCommand('--host=203.0.113.1'), refused, 'service name');
 ok('tables, input and output files, tar paths and backup directories, the deploy target and the service name refuse a leading "-" too');
+
+// ── a relative path that find or tar would read as something else (GHSA-r6x9-5q4c-qqmf) ──
+{
+  const found = command => /** @type {RegExpMatchArray} */ (command.match(/^find '([^']*)'/))[1];
+  for (const build of [backup.buildListBackupsCommand, backup.buildCleanupCommand]) {
+    for (const dir of ['!', '(', ')', ',', '!x', 'backups', '.hidden']) assert.equal(found(build(dir).replace("'\\!'", '!')).startsWith('./'), true, `${build.name} ${dir}: a folder, never a test`);
+    assert.equal(found(build('/var/backups')), '/var/backups', 'an absolute folder is unchanged');
+    assert.equal(found(build('./b')), './b');
+  }
+  // "host:path" is a remote archive to GNU tar, which opens a connection to it.
+  for (const command of [
+    backup.buildFilesBackupCommand({ outputFile: 'h:x/files.gz', paths: ['/etc'] }), backup.buildRestoreCommand('files', 'h:x/files.tar', {}),
+    backup.buildRestoreCommand('mongodb', 'h:x.tar.gz', {}), backup.buildMongoDBDumpCommand({ database: 'app', outputDir: 'h:x' }),
+    buildMongoDBDumpCommand({ database: 'app', outputDir: 'h:x' }), buildMongoDBRestoreCommand({ inputPath: 'h:x.tar.gz' }),
+  ]) {
+    assert.match(command, /tar -(?:czf|xzf|xf) '\.\/h:x/, command);
+  }
+  for (const command of [backup.buildMongoDBDumpCommand({ database: 'app', outputDir: '/tmp/--files-from=list' }), buildMongoDBDumpCommand({ database: 'app', outputDir: '/tmp/--files-from=list' })]) {
+    assert.match(command, / "\.\/\$\(basename '[^']*'\)"/, `the dump folder is a member, never an option of tar: ${command}`);
+  }
+  assert.throws(() => buildMongoDBDumpCommand({ database: 'app', outputDir: '--x' }), refused, 'mongodump output of ssh_db_dump');
+  ok('a backup folder named "!" is a folder to find, "host:path" a file to tar, and a dump named "--option" a member of the archive');
+}
 
 // ── what must not change ────────────────────────────────────────────────────
 assert.match(backup.buildFilesBackupCommand({ outputFile: '/tmp/o.tgz', paths: ['/etc', './-odd name'] }), /tar -czf '\/tmp\/o\.tgz' '\/etc' '\.\/-odd name'$/);

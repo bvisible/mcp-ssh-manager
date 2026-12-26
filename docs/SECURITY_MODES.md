@@ -259,6 +259,10 @@ folder named, not what rsync does inside it.
 If you download to a folder of your own from a `readonly` or `restricted` server, set
 `TRANSFER_ROOT` to that folder.
 
+For `ssh_sync`, the remote path is part of a command line that rsync builds on the server.
+GNU rsync escapes it since 3.2.4. The rsync of macOS and older ones do not: with those, a path
+that would start a command or add an option is refused.
+
 ### What no transfer writes: SSH Manager's own files
 
 Whatever the mode and whatever the transfer root, `ssh_download` and an `ssh_sync` pull
