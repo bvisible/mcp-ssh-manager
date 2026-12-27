@@ -217,11 +217,14 @@ export function isControlPlaneListening(socketPath = defaultSocketPath()) {
  * @param {Object} [options] - Socket path and deadline
  * @param {string} [options.socketPath] - Where to connect
  * @param {number} [options.timeoutMs] - How long to wait
+ * @param {AbortSignal} [options.signal] - Aborted when the MCP client gives up on the request
  * @returns {Promise<{decision: 'allow'|'deny', reason?: string, source: string}>}
- *   `source` says who decided: the operator, or the timeout default.
+ *   `source` says who decided: the operator, the timeout default, or the client
+ *   that cancelled.
  */
 export function requestDecision(request, options = {}) {
   const socketPath = options.socketPath || defaultSocketPath();
+  const { signal } = options;
   const timeoutMs = options.timeoutMs
     ?? Number(process.env.SSH_MANAGER_APPROVAL_TIMEOUT_MS || 120000);
 
@@ -236,15 +239,23 @@ export function requestDecision(request, options = {}) {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      signal?.removeEventListener('abort', cancel);
       if (socket) { socket.removeAllListeners(); socket.destroy(); }
       resolve({ decision, reason, source });
     };
+
+    // A client that stopped waiting reads no answer. Closing the socket withdraws
+    // the question, so approving it late cannot run what nobody waits for.
+    const cancel = () => finish('deny', 'The client cancelled the request before a decision', 'cancelled');
 
     const timer = setTimeout(() => {
       // The deadline is the safety net: a control plane that crashed mid-review,
       // or an operator who walked away, must not leave the agent hanging.
       finish('deny', `No decision within ${timeoutMs}ms`, 'timeout');
     }, timeoutMs);
+
+    if (signal?.aborted) { cancel(); return; }
+    signal?.addEventListener('abort', cancel, { once: true });
 
     try {
       socket = net.createConnection(socketPath);

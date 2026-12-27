@@ -41,6 +41,7 @@ let broker;
 
 async function fakeServer(label) {
   const seen = [];
+  const typed = [];
   const active = new Set();
   let accepted = 0;
   const server = new ssh2.Server({ hostKeys: [privateKey] }, connection => {
@@ -57,6 +58,7 @@ async function fakeServer(label) {
         const stream = acceptShell();
         stream.on('data', data => {
           const input = data.toString();
+          typed.push(input);
           // Reply to the session protocol markers without executing its text.
           answerSessionProtocol(input, text => stream.write(text));
           if (input === 'exit\n') stream.end();
@@ -73,7 +75,7 @@ async function fakeServer(label) {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   resources.push(server);
-  return { port: server.address().port, seen, active, accepted: () => accepted };
+  return { port: server.address().port, seen, typed, active, accepted: () => accepted };
 }
 const text = result => result.content.map(item => item.text || '').join('\n');
 const call = (name, args) => client.callTool({ name, arguments: args });
@@ -140,7 +142,7 @@ try {
       if (!buffer.includes('\n')) return;
       const request = JSON.parse(buffer.split('\n')[0]);
       requests.push(request);
-      Promise.resolve(handler(request)).then(reply => socket.end(`${JSON.stringify(reply)}\n`));
+      Promise.resolve(handler(request, socket)).then(reply => socket.end(`${JSON.stringify(reply)}\n`));
     });
   });
   await new Promise(resolve => broker.listen(brokerPath, resolve));
@@ -172,6 +174,63 @@ try {
   assert.match(text(result), /fixture-two/);
   assert.equal(second.seen.length, 1);
   ok('an in-flight approval retains its host; the next invocation reloads config and replaces the pooled connection');
+
+  // Issue #229: a client that stops waiting (its own time limit, a gateway's, a
+  // cancel button) says so with notifications/cancelled. The approval has to go
+  // with the request: approved afterwards, it must not run anything.
+  const member = port => ({ host: '127.0.0.1', port, user: 'fixture', approval: 'always', group: 'lab' });
+  const setMembers = servers => fs.writeFileSync(vaultFile, JSON.stringify({ version: 1, servers }));
+  /** Call a tool, let the client time out on the last approval, then approve it late. */
+  const approveLate = async (name, args, { approveFirst = 0 } = {}) => {
+    let asked = 0;
+    let lateYes;
+    let withdrawn = false;
+    let shown;
+    const waiting = new Promise(resolve => { shown = resolve; });
+    handler = (request, socket) => {
+      asked++;
+      if (asked <= approveFirst) return { id: request.id, decision: 'allow' };
+      socket.once('close', () => { withdrawn = true; });
+      return new Promise(resolve => { lateYes = () => resolve({ id: request.id, decision: 'allow' }); shown(); });
+    };
+    const outcome = client.callTool({ name, arguments: args }, undefined, { timeout: 1500 })
+      .then(() => 'answered', error => error.code);
+    await waiting;
+    assert.equal(await outcome, -32001, `${name}: the client stops waiting by itself`);
+    for (let attempt = 0; !withdrawn && attempt < 50; attempt++) await new Promise(resolve => setTimeout(resolve, 20));
+    const beforeYes = withdrawn;
+    lateYes();
+    await new Promise(resolve => setTimeout(resolve, 400));
+    handler = request => ({ id: request.id, decision: 'allow' });
+    return { asked, withdrawn: beforeYes };
+  };
+  const late = 'printf late';
+  const ranLate = fixture => [...fixture.seen, ...fixture.typed].filter(line => line.includes(late)).length;
+
+  setVault({ ...config, port: second.port });
+  let outcome = await approveLate('ssh_execute', { server: 'production', command: late });
+  assert.equal(ranLate(second), 0, 'ssh_execute: a late approval runs nothing');
+  assert.equal(outcome.withdrawn, true, 'ssh_execute: the operator is no longer asked');
+
+  const lateSession = text(await call('ssh_session_start', { server: 'production' })).match(/Session ID: (\S+)/)?.[1];
+  assert.ok(lateSession);
+  outcome = await approveLate('ssh_session_send', { session: lateSession, command: late });
+  assert.equal(ranLate(second), 0, 'ssh_session_send: a late approval types nothing');
+  assert.equal(outcome.withdrawn, true, 'ssh_session_send: the operator is no longer asked');
+  assert.match(text(await call('ssh_session_send', { session: lateSession, command: 'printf still-open' })), /Session State: ready/i,
+    'the session itself stays usable');
+  await call('ssh_session_close', { session: lateSession });
+
+  setMembers({ alpha: member(first.port), beta: member(second.port), gamma: member(second.port) });
+  outcome = await approveLate('ssh_execute_group', { group: 'lab', command: late, strategy: 'sequential' }, { approveFirst: 1 });
+  assert.equal(ranLate(first), 1, 'ssh_execute_group: the server approved in time ran the command');
+  assert.equal(ranLate(second), 0, 'ssh_execute_group: a late approval runs nothing');
+  assert.equal(outcome.withdrawn, true, 'ssh_execute_group: the operator is no longer asked');
+  assert.equal(outcome.asked, 2, 'ssh_execute_group: nothing is asked for the servers that follow');
+  await call('ssh_connection_status', { action: 'disconnect', server: 'alpha' });
+  setVault({ ...config, port: second.port });
+  assert.match(text(await call('ssh_execute', { server: 'production', command })), /fixture-two/);
+  ok('an approval goes away with the request the client gave up on; approved late, it runs nothing (command, session, group)');
 
   // GHSA-hv62-w4vq-89rp, first half: what the operator approves is what runs,
   // even when the alias is rewritten while the approval is still open.

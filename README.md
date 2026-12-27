@@ -235,6 +235,8 @@ The `destructive` list is deliberately short. A prompt that cries wolf gets clic
 
 When a request requires approval, a timeout, unreachable socket or disconnected control plane denies it. If nothing is listening, start `ssh-manager control` or the desktop app before retrying. Servers with approval disabled keep working headlessly.
 
+You have two minutes to answer. If the AI client gives up before that, the request leaves the screen, and approving it late runs nothing. This relies on the client saying that it gave up, as the official MCP SDKs do when a call times out. For a client or a gateway that does not, give the engine a shorter limit than theirs, in milliseconds: `SSH_MANAGER_APPROVAL_TIMEOUT_MS=50000` in the `env` of its MCP configuration. Once a command is running, the client giving up does not stop it.
+
 ### Follow an engine on another machine
 
 > **New in 4.5.0**, in the desktop application only.

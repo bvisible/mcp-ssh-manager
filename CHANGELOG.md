@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Approving a request late no longer runs it when the AI client has given up** (#229, reported by @rortonuk). A client, or
+  a gateway such as MCPHub, that reaches its own time limit cancels its request. The engine ignored that: the request stayed
+  on the screen, and approving it ran a command nobody was waiting for. It is now withdrawn at once and the audit log says
+  `cancelled`, for a command, a session and a group. A command already running is not stopped.
+
+### Documentation
+
+- `SSH_MANAGER_APPROVAL_TIMEOUT_MS`, which sets how long an approval waits (120000 by default), is now documented. A value
+  below the limit of a gateway that does not announce its cancellations keeps it safe too.
+
 ## [4.6.1] - 2026-12-26
 
 ### Security

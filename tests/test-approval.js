@@ -11,6 +11,7 @@
 // Each test drives a real socket with a fake control plane, so what is exercised
 // is the actual protocol, not a mock of it.
 import assert from 'assert';
+import { getEventListeners } from 'events';
 import fs from 'fs';
 import net from 'net';
 import os from 'os';
@@ -195,6 +196,45 @@ async function testFailureModesAllDeny() {
   ok('an unreadable reply is refused');
 }
 
+async function testCancelledRequest() {
+  // The client gave up while the operator was still reading (issue #229).
+  let hungUp = null;
+  const socketPath = path.join(scratch, 'cancelled.sock');
+  const plane = net.createServer(socket => {
+    hungUp = new Promise(resolve => socket.once('close', () => resolve(true)));
+    socket.on('error', () => {});
+    socket.once('data', () => client.abort());
+  });
+  servers.push(plane);
+  await new Promise(resolve => plane.listen(socketPath, () => resolve(undefined)));
+  const client = new AbortController();
+  const cancelled = await requestDecision(buildRequest({ name: 'prod' }, 'ssh_execute', {}, 'x'),
+    { socketPath, timeoutMs: 3000, signal: client.signal });
+  assert.strictEqual(cancelled.decision, 'deny');
+  assert.strictEqual(cancelled.source, 'cancelled', 'the audit log can tell it from a refusal');
+  assert.strictEqual(await hungUp, true, 'the control plane is told by the closed connection');
+  ok('a request its client cancelled is refused, and withdrawn from the control plane');
+
+  // Cancelled before anything was asked: nobody is disturbed.
+  let asked = 0;
+  const quietPath = await startControlPlane(req => { asked++; return { id: req.id, decision: 'allow' }; });
+  const early = await requestDecision(buildRequest({ name: 'prod' }, 'ssh_execute', {}, 'x'),
+    { socketPath: quietPath, timeoutMs: 3000, signal: AbortSignal.abort() });
+  assert.strictEqual(early.decision, 'deny');
+  assert.strictEqual(early.source, 'cancelled');
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.strictEqual(asked, 0, 'the operator is not asked about a request nobody waits for');
+  ok('a request already cancelled is refused without asking anyone');
+
+  // An open signal changes nothing, and leaves nothing behind on it.
+  const steady = new AbortController();
+  const allowed = await requestDecision(buildRequest({ name: 'prod' }, 'ssh_execute', {}, 'x'),
+    { socketPath: quietPath, timeoutMs: 3000, signal: steady.signal });
+  assert.strictEqual(allowed.decision, 'allow');
+  assert.strictEqual(getEventListeners(steady.signal, 'abort').length, 0);
+  ok('a request nobody cancelled is decided as before');
+}
+
 async function testNoSecretInTheRequest() {
   const SECRET = 'prod-sudo-password-42';
   let received = null;
@@ -327,6 +367,7 @@ async function main() {
     testTunnelsPrompt();
     await testOperatorDecisions();
     await testFailureModesAllDeny();
+    await testCancelledRequest();
     await testNoSecretInTheRequest();
     await testDeployRequestCarriesWhatItDoes();
     testListeningDetection();

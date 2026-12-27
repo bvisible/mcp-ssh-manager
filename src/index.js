@@ -323,7 +323,8 @@ async function applyServerPolicy(serverName, toolName, args, command) {
   // enabled, an unavailable interface cannot count as the operator saying yes.
   if (needsApproval(serverConfig, readOnlyAction ? `${toolName}:read` : toolName, command)) {
     const decision = isControlPlaneListening()
-      ? await requestDecision(buildRequest(serverConfig, toolName, sanitize(args), command))
+      ? await requestDecision(buildRequest(serverConfig, toolName, sanitize(args), command),
+        { signal: toolContext.getStore()?.signal })
       : { decision: 'deny', source: 'unavailable', reason: 'Approval is required; start ssh-manager control or the desktop app' };
     auditLog(serverConfig, toolName, args, {
       allowed: decision.decision === 'allow',
@@ -721,7 +722,8 @@ function registerToolConditional(toolName, schema, handler) {
       // configuration (such as server listing) still load it explicitly.
       if (isApprovalExempt(toolName, args)) return handler(args, extra);
       const servers = await serverConfigManager.getServers();
-      return toolContext.run({ servers, audit: { written: false } }, async () => {
+      // `signal` is the client's: aborted when it cancels this call or times out.
+      return toolContext.run({ servers, audit: { written: false }, signal: extra?.signal }, async () => {
         if (HANDLER_GATED_TOOLS.has(toolName)) {
           return handler(args, extra);
         }

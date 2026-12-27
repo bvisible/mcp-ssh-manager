@@ -110,6 +110,10 @@ In `compose.yaml`, add that user and use the paths of its home. In the gateway, 
 - **If the agent can reach the Docker host itself**, set that server's approval to *always*. A command run there as root, or
   by a member of the `docker` group, can read the link in the logs, and so approve its own requests.
 - **When the control plane is stopped**, commands that need an approval are refused. The others run as usual.
+- **Gateways have a time limit of their own**, often 60 seconds, while an approval waits up to 120. Raise the gateway's limit
+  above 120 seconds plus the time your commands take (in MCPHub, `options.timeout` of the server, in milliseconds), or give
+  the engine a shorter one with `SSH_MANAGER_APPROVAL_TIMEOUT_MS`, for example `50000`, in the gateway's `env` for it. A
+  request the gateway cancels leaves the screen, and approving it late runs nothing.
 - **To update**, run `docker compose up -d --force-recreate`, and recreate the gateway's container too, so that both run the
   same version. The pairing, the servers and their keys stay in the folder. A simple restart keeps the version installed.
 - **On Unraid**, give the folder by the path of its disk or pool, such as `/mnt/cache/appdata/ssh-manager`, if the socket does
