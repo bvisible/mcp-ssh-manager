@@ -26,6 +26,7 @@ import path from 'path';
 import crypto from 'crypto';
 import fs from 'fs';
 import { READONLY_BLOCKED_TOOLS, COMMAND_BEARING_TOOLS } from './policy.js';
+import { powershellReadings } from './powershell-reading.js';
 import { commandReadings } from './shell-segments.js';
 import { logger } from './logger.js';
 
@@ -156,7 +157,9 @@ export function isDestructive(toolName, command, platform) {
   if (COMMAND_BEARING_TOOLS.has(toolName) && typeof command === 'string') {
     // On what the shell makes of the line, as well as on the line: `r""m` is `rm`.
     // PowerShell's `$_` is the object in the pipe, not the last argument.
-    if (String(platform).toLowerCase() !== 'windows' && NAME_FROM_LAST_ARGUMENT.test(command)) return true;
+    const windows = String(platform).toLowerCase() === 'windows';
+    if (!windows && NAME_FROM_LAST_ARGUMENT.test(command)) return true;
+    if (windows && powershellReadings(command).some(text => DESTRUCTIVE_COMMAND_PATTERNS.some(re => re.test(text)))) return true;
     // A line that could not be read to the end is one to ask about.
     const { finds, overflow } = commandReadings(command);
     return overflow || DESTRUCTIVE_COMMAND_PATTERNS.some(finds);

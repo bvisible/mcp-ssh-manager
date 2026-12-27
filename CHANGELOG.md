@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.6.3] - 2026-12-27
+
+**A security fix for `windows` servers in `restricted`, in `readonly` or with approval of destructive commands.** What you may
+notice, on those servers only: `restricted` now refuses script blocks (`{ … }`), backticks and a few rare spellings. Linux servers
+and unrestricted Windows servers behave as before.
+
+### Security
+
+- **A second command got past `restricted` on a Windows server**
+  ([GHSA-x8qh-hwx9-qjfg](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-x8qh-hwx9-qjfg), reported by @GPLaider). The line was split into commands as a Linux
+  shell does, then run by PowerShell. The report: a backslash before `;`, `|` or a line break hides them from the first and
+  means nothing to the second, so `echo hi \; whoami` ran `whoami` where only `echo` was allowed. Found while fixing it: the
+  same held for `\&`, `\(…\)`, `"\$(…)"`, here-strings, `--%`, a value in `@{…}`, script blocks and a `#` after a blank that is not ASCII.
+  `restricted` now accepts on these servers only what both shells read alike, and says where the reading stops. A pattern
+  that spells out the arguments up to the end (`^echo [a-z]+$`) held. Affects 3.5.0 to 4.6.2.
+- On the same servers, `readonly` and approval of destructive commands now also find a listed command written with a
+  backtick (``r`m``), in a script block, after `=` or in `\(…\)`.
+
+### Changed
+
+- `restricted` on a `windows` server: `Where-Object { $_.Status -eq 'Running' }` was already refused for its `$_`; now any unquoted `{ … }` is. Write
+  `Where-Object Status -eq Running`. [SECURITY_MODES.md](docs/SECURITY_MODES.md#windows-servers) lists what is accepted.
+
 ## [4.6.2] - 2026-12-27
 
 ### Fixed

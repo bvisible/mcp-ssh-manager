@@ -18,6 +18,7 @@
  */
 
 import { logger } from './logger.js';
+import { powershellReadings, readApartByPowerShell } from './powershell-reading.js';
 import { commandReadings, commandWordProblem, splitShellCommand } from './shell-segments.js';
 
 const MODE_UNRESTRICTED = 'unrestricted';
@@ -371,7 +372,8 @@ export function evaluatePolicy(serverConfig, toolName, command, args) {
           reason: `Command refused on server "${serverConfig.name}" (mode: readonly): it uses ${unreadable}, which the destructive patterns cannot follow.`,
         };
       }
-      const destructive = READONLY_DENY_REGEX.find(finds);
+      const windowsTexts = serverConfig.platform === 'windows' ? powershellReadings(command) : [];
+      const destructive = READONLY_DENY_REGEX.find(re => finds(re) || windowsTexts.some(text => re.test(text)));
       if (destructive) {
         return {
           allowed: false,
@@ -447,6 +449,12 @@ export function evaluatePolicy(serverConfig, toolName, command, args) {
       return refuse(`redirecting output to "${writes[0]}" writes a file, which restricted mode does not allow`);
     }
     if (!segments.length) return refuse('empty command');
+    // The segments are the commands of a Linux shell: on a `windows` server they have to be PowerShell's too.
+    const apart = serverConfig.platform === 'windows' ? readApartByPowerShell(command) : null;
+    if (apart !== null) {
+      return refuse(`the command could not be checked (PowerShell may run something else from ${JSON.stringify(apart)} on: `
+        + 'on a windows server, no backslash before an operator, no backtick, script block, stop-parsing token or string over two lines)');
+    }
 
     for (const segment of segments) {
       const unsafeName = commandWordProblem(segment);

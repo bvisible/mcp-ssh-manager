@@ -158,6 +158,10 @@ jobs:
       - name: Deploy commands in Windows PowerShell
         if: runner.os == 'Windows'
         run: npm run test:deploybackup
+      # The Linux runner has PowerShell 7; this also asks Windows PowerShell 5.1, the one the engine starts.
+      - name: What restricted accepts, read by Windows PowerShell
+        if: runner.os == 'Windows'
+        run: npm run test:windowspowershell
       - name: Install browser
         working-directory: ui
         run: npx playwright install --with-deps chromium

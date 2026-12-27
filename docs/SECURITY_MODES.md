@@ -156,9 +156,23 @@ The modes read a command as a Linux shell would, and a `windows` server runs it 
 4.4.16, on a `windows` server in `readonly`, `restricted` or with approval, these are refused: a command with a
 typographic quote or a backslash before a quote; `ssh_db_query`; and, for the other tools that build a command line,
 a value holding anything but letters, digits, spaces and `_ . , : ; + = @ # ~ - / \ * ? [ ] ( ) { }`, or a word
-starting with `-` ([GHSA-5cpg-vc9p-rf7p](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-5cpg-vc9p-rf7p)). This closes known spellings, it does not make the reading a PowerShell one: anchor
-`restricted` patterns at both ends, and give the SSH account only the rights it needs. The built-in `readonly` list
-names Unix commands: `Remove-Item` or `del` are not on it.
+starting with `-` ([GHSA-5cpg-vc9p-rf7p](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-5cpg-vc9p-rf7p)). 
+
+Since 4.6.3, `restricted` also refuses on a `windows` server any line that PowerShell could split in its own way
+([GHSA-x8qh-hwx9-qjfg](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-x8qh-hwx9-qjfg)). What it accepts is what both shells read alike:
+
+- words, Windows paths (`C:\logs\*.log`), `$name`, `${name}` at the start of a word, strings that end on their own line;
+- `;`, `|`, `&`, line breaks, `2>&1`, and a `#` comment after a blank;
+- a table of one plain value, as in `Get-WinEvent -FilterHashtable @{LogName='System'}`.
+
+Everything else is refused, and the message quotes where the reading stops: a backslash before `;`, `|`, `&`, a bracket or the
+end of a line, a backtick, a script block, `$(…)`, `@(…)`, `--%`, a here-string. Write `Where-Object Status -eq Running` instead of
+`Where-Object { $_.Status -eq 'Running' }`. In `readonly` and with approval of destructive commands, such a line is not refused for that:
+the listed names are also looked for without its quotes, backticks, brackets and `=`.
+
+Anchor `restricted` patterns at both ends all the same, and give the SSH account only the rights it needs. A server that
+hands the line to `cmd.exe` is not covered by this comparison. The built-in `readonly` list names Unix commands: `Remove-Item` or
+`del` are not on it.
 
 ### Sessions: the line that was checked is the line that runs
 
