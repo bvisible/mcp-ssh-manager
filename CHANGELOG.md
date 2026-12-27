@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.7.0] - 2026-12-27
+
 ### Added
 
 - **The requests of an engine you follow on another machine now wait in the main Waiting screen too** (#229), next to those of your
