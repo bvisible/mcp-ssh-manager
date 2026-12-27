@@ -117,7 +117,8 @@ In `compose.yaml`, add that user and use the paths of its home. In the gateway, 
 - **To update**, run `docker compose up -d --force-recreate`, and recreate the gateway's container too, so that both run the
   same version. The pairing, the servers and their keys stay in the folder. A simple restart keeps the version installed.
 - **On Unraid**, give the folder by the path of its disk or pool, such as `/mnt/cache/appdata/ssh-manager`. This setup works
-  with MCPHub on its bridge network ([#229](https://github.com/bvisible/mcp-ssh-manager/issues/229)). `/mnt/user` has not
+  with MCPHub on its bridge network ([#229](https://github.com/bvisible/mcp-ssh-manager/issues/229)), with the same folder mounted
+  on `/root/.ssh-manager` in both containers. `/mnt/user` has not
   been tried.
 - **Docker Desktop on macOS or Windows** runs containers in a virtual machine, and "the host's network" is that machine's.
   There, run the engine without Docker instead.
