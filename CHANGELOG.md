@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.6.2] - 2026-12-27
+
 ### Fixed
 
 - **Approving a request late no longer runs it when the AI client has given up** (#229, reported by @rortonuk). A client, or

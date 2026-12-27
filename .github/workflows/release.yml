@@ -15,7 +15,7 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     permissions:
       contents: write
       id-token: write
@@ -86,6 +86,7 @@ jobs:
           node scripts/test-upgrade-from-published.mjs 4.5.0
           node scripts/test-upgrade-from-published.mjs 4.5.1
           node scripts/test-upgrade-from-published.mjs 4.6.0
+          node scripts/test-upgrade-from-published.mjs 4.6.1
       # The same two steps as test.yml: Playwright from ui/package-lock.json
       # (npx finds the installed one), never a version npm exec would resolve.
       - name: Install browser
