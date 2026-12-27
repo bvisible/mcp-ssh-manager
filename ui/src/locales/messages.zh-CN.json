@@ -429,7 +429,7 @@
   "Remote engine": "远程引擎",
   "remote engine connected": "已连接远程引擎",
   "Follow an engine on another machine": "关注另一台机器上的引擎",
-  "Its approval requests arrive here as notifications, and its interface opens in a window of its own. The connection goes through SSH: that engine opens nothing on its network. This machine’s own engine keeps working as before.": "它的审批请求会以通知形式出现在这里，其界面在单独的窗口中打开。连接通过 SSH 进行：该引擎不会在其网络上开放任何端口。本机的引擎照常工作。",
+  "Its approval requests arrive here, in the Waiting screen and as notifications. Its interface opens in a window of its own. The connection goes through SSH: that engine opens nothing on its network. This machine’s own engine keeps working as before.": "它的审批请求会出现在这里的“待审批”界面和通知中，其界面在单独的窗口中打开。连接通过 SSH 进行：该引擎不会在其网络上开放任何端口。本机的引擎照常工作。",
   "SSH server": "SSH 服务器",
   "Choose a server": "选择服务器",
   "Add the machine under Servers first.": "请先在“服务器”中添加该机器。",
@@ -469,5 +469,10 @@
   "They follow this engine from another machine and decide on its requests, without a new link after a restart. Remove any you do not recognise.": "它们从另一台机器关注此引擎，并审批其请求，重启后无需新链接。请移除你不认识的应用。",
   "paired on {{date}}": "已于 {{date}} 配对",
   "What answers on that port of {{server}} is not the engine this application is paired with, or that engine lost its files. This application keeps trying. If the engine does not come back, forget it and connect with a link.": "{{server}} 的该端口上响应的并非此应用配对的引擎，或该引擎已丢失文件。此应用会持续尝试连接。若该引擎未能恢复，请忘记它，然后使用链接连接。",
-  "The key of the pairing could not be read on this machine: its keychain may be locked. Unlock it, then choose Connect.": "无法在本机读取此配对的密钥：系统钥匙串可能已锁定。请解锁后，选择“连接”。"
+  "The key of the pairing could not be read on this machine: its keychain may be locked. Unlock it, then choose Connect.": "无法在本机读取此配对的密钥：系统钥匙串可能已锁定。请解锁后，选择“连接”。",
+  "expires in {{v0}}": "{{v0}}后过期",
+  "engine on {{v0}}": "{{v0}} 上的引擎",
+  "This request is too long to be shown here in full. Read it in that engine’s window before approving it.": "该请求过长，无法在此完整显示。请在该引擎的窗口中阅读后再批准。",
+  "That request was no longer waiting: it expired, or was answered elsewhere. Your decision was not used.": "该请求已不再等待审批：可能已过期，或已在别处处理。您的决定未被采用。",
+  "Your decision may not have arrived. If the request is still in the list, decide again.": "您的决定可能未能送达。如果该请求仍在列表中，请再次做出决定。"
 }

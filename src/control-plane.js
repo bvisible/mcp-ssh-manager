@@ -104,6 +104,7 @@ const TIMELINE_LIMIT = 500;
  * @property {Object} request - What the engine asked
  * @property {(decision: string, reason?: string) => void} settle - Answer it
  * @property {number} receivedAt - Epoch ms, for showing how long it has waited
+ * @property {number} [expiresAt] - Epoch ms at which the engine gives up; an older one does not say
  */
 
 /**
@@ -306,6 +307,8 @@ const HANDOVER_MS = 4000;
  * @property {() => Promise<unknown>} [resume] - Follows the engine this application is paired with
  * @property {() => Promise<unknown>} [forget] - Ends that pairing
  * @property {() => void} open - Shows that engine's own window
+ * @property {() => import('./remote-engine.js').RemoteRequest[]} [requests] - What waits for a decision there
+ * @property {(id: string, decision: 'allow'|'deny') => Promise<unknown>} decide - Answers one of them
  * @property {(listener: (snapshot: import('./remote-engine.js').RemoteEngineSnapshot) => void) => (() => void)} subscribe
  */
 
@@ -626,8 +629,10 @@ export class ControlPlane {
 
       /** @type {any} */
       let request;
+      let timeoutMs;
       try {
-        request = JSON.parse(buffer.slice(0, newline));
+        ({ timeoutMs, ...request } = JSON.parse(buffer.slice(0, newline)));
+        if (typeof request.id !== 'string' || !request.id) throw new Error('no id');
       } catch (error) {
         logger.warn('Unreadable approval request', { error: error.message });
         socket.destroy();
@@ -651,7 +656,11 @@ export class ControlPlane {
         });
       };
 
-      this.pending.set(request.id, { request, settle, receivedAt: Date.now() });
+      const receivedAt = Date.now();
+      this.pending.set(request.id, {
+        request, settle, receivedAt,
+        ...(Number.isFinite(timeoutMs) && timeoutMs > 0 && { expiresAt: receivedAt + timeoutMs }),
+      });
       this.#broadcast({ type: 'pending', request });
       logger.info('Approval requested', { server: request.server, tool: request.tool });
 
@@ -802,7 +811,7 @@ export class ControlPlane {
       if (req.method === 'GET' && url.pathname === '/api/remote-engine') return this.#json(res, 200, this.remoteEngine.snapshot());
       if (req.method === 'POST') {
         const action = url.pathname.slice('/api/remote-engine/'.length);
-        if (['connect', 'disconnect', 'open', 'resume', 'forget'].includes(action)) {
+        if (['connect', 'disconnect', 'open', 'resume', 'forget', 'decide'].includes(action)) {
           return this.#readJsonBody(req, res, payload => this.#remoteEngineAction(action, payload, res));
         }
       }
@@ -1040,12 +1049,16 @@ export class ControlPlane {
 
   /** @param {import('http').ServerResponse} res - Response */
   #serveState(res) {
-    const pending = [...this.pending.values()].map(entry => ({
-      ...entry.request,
-      waitingMs: Date.now() - entry.receivedAt,
+    const now = Date.now();
+    const pending = [...this.pending.values()].map(({ request, receivedAt, expiresAt }) => ({
+      ...request,
+      waitingMs: now - receivedAt,
+      ...(expiresAt !== undefined && { expiresInMs: Math.max(0, expiresAt - now) }),
     }));
+    // Apart from this machine's own: another engine chooses its ids, and is answered on another route.
+    const remotePending = this.remoteEngine?.requests?.();
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-    res.end(JSON.stringify({ pending, timeline: this.timeline.slice(-TIMELINE_LIMIT) }));
+    res.end(JSON.stringify({ pending, ...(remotePending && { remotePending }), timeline: this.timeline.slice(-TIMELINE_LIMIT) }));
   }
 
   /** @param {import('http').ServerResponse} res - Response */
@@ -1095,7 +1108,7 @@ export class ControlPlane {
       if (!entry) {
         // Already answered, or the engine timed out while the page was open.
         res.writeHead(409, { 'content-type': 'application/json' });
-        res.end('{"error":"no longer pending"}');
+        res.end('{"error":"no longer pending","code":"not-waiting"}');
         return;
       }
 
@@ -2551,6 +2564,12 @@ export class ControlPlane {
           return this.#json(res, 400, { error: 'Expected { server, link }' });
         }
         await remote.connect({ server: payload.server, link: payload.link, remember: payload.remember === true });
+      } else if (action === 'decide') {
+        const { id, decision } = payload ?? {};
+        if (typeof id !== 'string' || (decision !== 'allow' && decision !== 'deny')) {
+          return this.#json(res, 400, { error: 'Expected { id, decision }' });
+        }
+        await remote.decide(id, decision);
       } else if (action === 'disconnect') {
         remote.disconnect();
       } else if (action === 'resume' || action === 'forget') {
@@ -2565,7 +2584,8 @@ export class ControlPlane {
       return this.#json(res, 200, remote.snapshot());
     } catch (error) {
       logger.warn('Remote engine action failed', { action, error: error.message });
-      return this.#json(res, error.code === 'link-invalid' ? 400 : 502, { error: error.message, code: error.code });
+      const status = { 'link-invalid': 400, 'not-waiting': 409 }[error.code] ?? 502;
+      return this.#json(res, status, { error: error.message, code: error.code });
     }
   }
 

@@ -240,7 +240,47 @@ async function testDecidingTwiceIsRefused() {
   // Two browser tabs, two clicks. The second must not write to a closed socket.
   const second = await call(base, `/api/decide?token=${plane.token}`, body);
   assert.strictEqual(second.status, 409, 'deciding twice must be refused, not crash');
+  assert.strictEqual((await second.json()).code, 'not-waiting', 'the page tells it from a decision that got lost');
   ok('a second decision on the same request is refused cleanly');
+}
+
+async function testTimeLeftIsShown() {
+  const { plane, base } = await startPlane();
+  const pending = async () => (await (await call(base, `/api/state?token=${plane.token}`)).json()).pending;
+  const engine = requestDecision(
+    buildRequest({ name: 'prod' }, 'ssh_execute', {}, 'uptime'),
+    { socketPath: plane.socketPath, timeoutMs: 5000 }
+  );
+  await new Promise(resolve => setTimeout(resolve, 200));
+  const [first] = await pending();
+  assert.ok(first.waitingMs >= 0 && first.expiresInMs > 0 && first.expiresInMs <= 5000, JSON.stringify(first));
+  await new Promise(resolve => setTimeout(resolve, 300));
+  const [later] = await pending();
+  assert.ok(later.waitingMs >= first.waitingMs + 250 && later.expiresInMs <= first.expiresInMs - 250,
+    'the wait must grow and the time left shrink');
+  plane.pending.get(first.id).settle('deny');
+  await engine;
+
+  // An engine older than this says nothing of its deadline, and a line that is not a request must
+  // not take the control plane down with everything that waits on it.
+  const sockets = [undefined, 'soon', -1, 0, null].map((timeoutMs, n) => {
+    const socket = net.createConnection(plane.socketPath);
+    socket.on('error', () => {});
+    socket.write(`${JSON.stringify({ id: `old-${n}`, server: 'prod', tool: 'ssh_execute', command: 'id', timeoutMs })}\n`);
+    return socket;
+  });
+  for (const line of ['null', '5', '"text"', '{}', '{"id":5}']) {
+    const socket = net.createConnection(plane.socketPath);
+    socket.on('error', () => {});
+    socket.write(`${line}\n`);
+    sockets.push(socket);
+  }
+  await new Promise(resolve => setTimeout(resolve, 200));
+  const old = await pending();
+  assert.deepStrictEqual(old.map(request => request.id).sort(), ['old-0', 'old-1', 'old-2', 'old-3', 'old-4']);
+  assert.ok(old.every(request => !('expiresInMs' in request) && request.waitingMs >= 0));
+  for (const socket of sockets) socket.destroy();
+  ok('the queue says how long a request has waited and how long it has left, when the engine says so');
 }
 
 async function testShutdownDoesNotStrandTheEngine() {
@@ -339,7 +379,7 @@ async function testContentDispositionForRemoteNames() {
     const exact = decodeURIComponent(header.match(/filename\*=UTF-8''(.*)$/)[1]);
     assert.strictEqual(exact, name, 'filename* must carry the exact name');
   }
-  assert.strictEqual(contentDisposition('report.pdf'), `attachment; filename="report.pdf"; filename*=UTF-8''report.pdf`);
+  assert.strictEqual(contentDisposition('report.pdf'), 'attachment; filename="report.pdf"; filename*=UTF-8\'\'report.pdf');
   ok('remote filenames make valid Content-Disposition headers, exact name kept in filename*');
 }
 
@@ -913,6 +953,7 @@ async function main() {
     await testDecisionUnblocksTheEngine();
     await testApproval();
     await testDecidingTwiceIsRefused();
+    await testTimeLeftIsShown();
     await testShutdownDoesNotStrandTheEngine();
     await testStopDoesNotWaitOnOpenConnections();
     await testAuditTailFeedsTheTimeline();

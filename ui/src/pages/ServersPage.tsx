@@ -15,11 +15,11 @@ import { ServerGrid } from '@/components/servers/ServerGrid';
 import { ServerDialog } from '@/components/servers/ServerDialog';
 import { MigrationBanner } from '@/components/servers/MigrationBanner';
 import { useServersStore } from '@/stores/servers.store';
-import type { ServerConfig, PendingRequest } from '@/lib/api';
+import type { ServerConfig } from '@/lib/api';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { useWorkspace } from '@/stores/workspace';
 import { ImportDialog } from '@/components/servers/ImportDialog';
-import { usePendingRequests } from '@/lib/use-pending';
+import { usePendingRequests, type WaitingRequest } from '@/lib/use-pending';
 import { cn } from '@/lib/utils';
 import { tr, trn, useLocale } from '@/lib/i18n';
 
@@ -221,10 +221,10 @@ export function ServersPage() {
   );
 }
 
-function WaitingBanner({ pending, onOpen }: { pending: PendingRequest[]; onOpen: () => void }) {
+function WaitingBanner({ pending, onOpen }: { pending: WaitingRequest[]; onOpen: () => void }) {
   useLocale();
-  // The longest-waiting first: it is the agent that has been blocked longest.
-  const first = [...pending].sort((a, b) => b.waitingMs - a.waitingMs)[0];
+  // The longest-waiting: it is the agent that has been blocked longest.
+  const [first] = pending;
   return (
     <button
       type="button"
@@ -238,7 +238,7 @@ function WaitingBanner({ pending, onOpen }: { pending: PendingRequest[]; onOpen:
           : tr("{{v0}} commands are waiting for your decision", { v0: pending.length })}
       </span>
       <span className="min-w-0 flex-[1_1_240px] truncate font-mono text-[12.5px]">
-        {first.server} · {first.command || first.tool}
+        {first.server}{first.engine !== undefined && ` (${first.engine})`} · {first.command || first.tool}
       </span>
       <span className="font-bold">{tr("Review →")}</span>
     </button>

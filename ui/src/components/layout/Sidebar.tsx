@@ -65,6 +65,7 @@ export function Sidebar() {
     activeTabId,
     expanded: sidebarExpanded,
     pendingCount,
+    remotePendingCount,
     setView,
     activateTab,
     removeTab,
@@ -72,6 +73,7 @@ export function Sidebar() {
     toggleExpanded
   } = useWorkspace()
   const serverCount = useServersStore(s => s.servers.length)
+  const waiting = pendingCount + remotePendingCount
 
   // A newer version of the application, or one downloaded and waiting for a
   // restart. Only the desktop application has any (elsewhere `info` is null).
@@ -155,7 +157,7 @@ export function Sidebar() {
                 label={tr(item.label)}
                 active={activeTabId === null && view === item.id}
                 expanded={sidebarExpanded}
-                badge={item.id === 'waiting' && pendingCount > 0 ? pendingCount : undefined}
+                badge={item.id === 'waiting' && waiting > 0 ? waiting : undefined}
                 meta={item.id === 'servers' && serverCount > 0 ? String(serverCount) : undefined}
                 onClick={() => setView(item.id)}
               />

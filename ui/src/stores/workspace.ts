@@ -39,6 +39,8 @@ interface WorkspaceState {
   activeTabId: string | null;
   expanded: boolean;
   pendingCount: number;
+  /** Those of an engine followed on another machine: they outlive a restart of this one. */
+  remotePendingCount: number;
   /**
    * This tab's control plane handed over to the desktop application and is
    * stopping on purpose. The connection it then loses is not news to report.
@@ -70,7 +72,7 @@ interface WorkspaceState {
   removeTab: (id: string) => void;
   updateTab: (id: string, updates: Partial<WorkspaceTab>) => void;
   toggleExpanded: () => void;
-  setPendingCount: (count: number) => void;
+  setPendingCount: (count: number, remote: number) => void;
 }
 
 const STORAGE_KEY = 'ssh-manager.sidebar-expanded';
@@ -86,6 +88,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   activeTabId: null,
   expanded: readExpanded(),
   pendingCount: 0,
+  remotePendingCount: 0,
   handedOver: false,
   setHandedOver: handedOver => set({ handedOver }),
 
@@ -130,7 +133,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       return { expanded };
     }),
 
-  setPendingCount: pendingCount => set({ pendingCount }),
+  setPendingCount: (pendingCount, remotePendingCount) => set({ pendingCount, remotePendingCount }),
 }));
 
 /** Module evaluation can precede async hydration in the bundled application. */

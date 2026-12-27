@@ -100,10 +100,17 @@ function fakeAppUpdates() {
  * The desktop application's connection to an engine elsewhere, stood in for: it opens no SSH
  * connection. The link decides the outcome, and "opening" leaves a file behind. A link with
  * another port than 8722 stands for an engine that picks a new one at each start.
+ *
+ * What waits over there is read from remote-requests.json in the test's home, at each connection;
+ * the decisions go to remote-decisions.json. A request whose id says so is no longer waiting
+ * when it is answered, or loses its answer; "drop" loses the connection for good.
  */
 function fakeRemoteEngine() {
   let state = { status: 'disconnected', waiting: 0 };
   let paired = null;
+  let requests = [];
+  let readAt = 0;
+  const decisions = [];
   const listeners = new Set();
   const set = next => { state = next; for (const listener of listeners) listener(state); };
   return {
@@ -115,7 +122,24 @@ function fakeRemoteEngine() {
       await new Promise(resolve => setTimeout(resolve, 300));
       if (link.includes('old')) { set({ status: 'disconnected', server, waiting: 0, code: 'link-refused' }); throw fail('link-refused'); }
       if (remember) paired = { server, port: Number(new URL(link).port), fixedPort: link.includes(':8722/') };
-      set({ status: 'connected', server, waiting: 2 });
+      const listed = path.join(process.env.HOME, 'remote-requests.json');
+      requests = fs.existsSync(listed) ? JSON.parse(fs.readFileSync(listed, 'utf8')) : [];
+      readAt = Date.now();
+      set({ status: 'connected', server, waiting: requests.length || 2 });
+    },
+    requests: () => requests.map(request => ({
+      ...request, engine: state.server, waitingMs: request.waitingMs + Date.now() - readAt,
+      ...(request.expiresInMs && { expiresInMs: request.expiresInMs - (Date.now() - readAt) }),
+    })),
+    decide: async (id, decision) => {
+      if (id.startsWith('lost')) throw Object.assign(new Error('fixture: no answer'), { code: 'engine-unreachable' });
+      if (!id.startsWith('gone')) {
+        decisions.push({ id, decision });
+        fs.writeFileSync(path.join(process.env.HOME, 'remote-decisions.json'), JSON.stringify(decisions));
+      }
+      requests = id === 'drop' ? [] : requests.filter(request => request.id !== id);
+      set({ ...state, status: id === 'drop' ? 'reconnecting' : 'connected', waiting: requests.length });
+      if (id.startsWith('gone')) throw Object.assign(new Error('fixture: gone'), { code: 'not-waiting' });
     },
     resume: async () => set({ status: 'connected', server: paired.server, waiting: 0 }),
     forget: async () => {

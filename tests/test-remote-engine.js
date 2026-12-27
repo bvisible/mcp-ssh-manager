@@ -149,16 +149,88 @@ try {
       ...Array.from({ length: 5000 }, (_, n) => ({ id: `n${n}`, server: 'prod', command: 'id' })),
     ] })));
     await engine.connect({ server: 'nas', link: hostile.link });
-    assert.deepEqual(engine.pending[0], { id: 'x', server: '', tool: '', command: '', destructive: false });
+    const { since, ...odd } = engine.pending[0];
+    assert.ok(Math.abs(Date.now() - since) < 5000);
+    assert.deepEqual(odd, {
+      id: 'x', server: '', host: '', user: '', mode: '', tool: '', command: '', args: { a: 1 }, destructive: false, whole: false,
+    });
     assert.equal(engine.pending[1].id, 'y');
     assert.ok(/^prod p+$/.test(engine.pending[1].server) && engine.pending[1].server.length <= 60);
-    assert.ok(engine.pending[1].command.length <= 1000 && engine.pending[1].destructive === true);
+    assert.ok(engine.pending[1].command.length <= 16384 && engine.pending[1].destructive === true);
+    assert.equal(engine.pending[1].whole, false, 'what was cut is not to be approved from here');
     assert.equal(engine.pending[2].id, 'n0', 'an id that is not one is left out');
     assert.equal(engine.pending.length, 200);
     engine.disconnect();
     hostile.stop();
   }
-  ok('what that machine lists is taken as short text, and only so much of it');
+  ok('what that machine lists is taken as text of a bounded length, and only so much of it');
+
+  {
+    const lists = await stub(res => res.end(JSON.stringify({ pending: [
+      { id: 'a', server: 'prod', host: 'h', user: 'u', mode: 'restricted', tool: 'ssh_execute', command: 'cat <<E\n  two  spaces\nE', destructive: true, waitingMs: 60000, expiresInMs: 30000 },
+      { id: 'b', server: 'prod', host: 'h', user: 'u', mode: 'unrestricted', tool: 'ssh_deploy', args: { files: ['x'.repeat(20000)] }, waitingMs: -5, expiresInMs: 'soon' },
+      { id: 'c', server: 'prod', host: 'h', user: 'u', tool: 'ssh_deploy', args: { files: ['x'] }, waitingMs: 1e300, expiresInMs: 1e300 },
+      { id: 'c', server: 'prod', host: 'h', user: 'u', tool: 'ssh_execute', command: 'twice' },
+      { id: 'd', server: 'prod', tool: 'ssh_execute', command: 'tee f', args: { command: 'tee f', stdin: 'x'.repeat(20000) } },
+      { id: 'e', server: 'prod', tool: 'ssh_deploy', args: 'DEEP' },
+    ] }).replace('"DEEP"', `${'['.repeat(200000)}${']'.repeat(200000)}`)));
+    await engine.connect({ server: 'nas', link: lists.link });
+    const [a, b, c, d, e, ...more] = engine.requests();
+    assert.equal(more.length, 0, 'an id stands for one request');
+    assert.deepEqual([a.engine, a.command, a.mode, a.whole], ['nas', 'cat <<E\n  two  spaces\nE', 'restricted', true], 'the command as it was written');
+    assert.ok(a.waitingMs >= 60000 && a.waitingMs < 65000 && a.expiresInMs <= 30000 && a.expiresInMs > 25000, JSON.stringify(a));
+    await until(() => engine.requests()[0].waitingMs > a.waitingMs && engine.requests()[0].expiresInMs < a.expiresInMs, 'the time goes by here too');
+    assert.deepEqual([b.whole, b.args, b.expiresInMs], [false, undefined, undefined]);
+    assert.ok(b.waitingMs >= 0 && b.waitingMs < 5000);
+    assert.deepEqual([c.whole, c.args, c.expiresInMs], [true, { files: ['x'] }, undefined]);
+    assert.ok(c.waitingMs < 5000, 'a time that is not one counts from now');
+    assert.deepEqual([d.whole, d.command, d.args], [true, 'tee f', undefined], 'the command is what is shown, so the arguments do not count');
+    assert.deepEqual([e.whole, e.args], [false, undefined], 'nothing nested without end');
+    engine.disconnect();
+    assert.deepEqual(engine.requests(), []);
+    lists.stop();
+  }
+  ok('a request is listed whole for a decision here, with the time it has waited and has left; cut, it says so');
+
+  {
+    await engine.connect({ server: 'nas', link });
+    const approved = ask('uptime');
+    const refused = ask('reboot');
+    await until(() => engine.requests().length === 2, 'both requests');
+    const idOf = command => engine.requests().find(request => request.command === command).id;
+    const [uptime, reboot] = [idOf('uptime'), idOf('reboot')];
+    await engine.decide(uptime, 'allow');
+    assert.deepEqual(engine.requests().map(request => request.command), ['reboot'], 'gone at once');
+    assert.equal((await approved).decision, 'allow');
+    await assert.rejects(engine.decide(uptime, 'allow'), error => error.code === 'not-waiting');
+    await assert.rejects(engine.decide('never-listed', 'allow'), error => error.code === 'not-waiting');
+    await engine.decide(reboot, 'deny');
+    assert.equal((await refused).decision, 'deny');
+
+    // Listed here still, but answered over there in the meantime.
+    const taken = ask('df');
+    await until(() => engine.requests().length === 1, 'the request');
+    const [{ id }] = engine.requests();
+    const kept = engine.pending;
+    remote.pending.get(id).settle('deny');
+    await taken;
+    engine.pending = kept;
+    await assert.rejects(engine.decide(id, 'allow'), error => error.code === 'not-waiting');
+    assert.equal(engine.requests().length, 0);
+
+    // The connection goes: nothing is left to decide on until the list is read again.
+    const cut = ask('id');
+    await until(() => engine.requests().length === 1, 'the request');
+    const [{ id: lost }] = engine.requests();
+    for (const client of clients) client.end();
+    await until(() => engine.snapshot().status === 'reconnecting', 'the drop is noticed');
+    await assert.rejects(engine.decide(lost, 'allow'), error => error.code === 'not-waiting');
+    await until(() => engine.requests().length === 1, 'back in the list');
+    await engine.decide(lost, 'deny');
+    assert.equal((await cut).decision, 'deny');
+    engine.disconnect();
+  }
+  ok('a decision given here reaches that engine; one that comes too late, or with no connection, says so');
 
   {
     const heard = [];
@@ -188,6 +260,7 @@ try {
   const provider = {
     snapshot: () => engine.snapshot(), connect: request => engine.connect(request),
     disconnect: () => engine.disconnect(), subscribe: listener => engine.subscribe(listener), open: () => { opened.push(1); },
+    requests: () => engine.requests(), decide: (id, decision) => engine.decide(id, decision),
   };
   const start = async (name, options) => {
     const plane = new ControlPlane({ socketPath: path.join(home, name), port: 0, auditPaths: [], vaultPath: path.join(home, 'local.json'), ...options });
@@ -198,6 +271,8 @@ try {
   const tab = await start('tab.sock', {});
   assert.equal((await tab.call('/api/remote-engine')).status, 404);
   assert.equal((await tab.call('/api/remote-engine/connect', { server: 'nas', link })).status, 404);
+  assert.equal((await tab.call('/api/remote-engine/decide', { id: 'x', decision: 'allow' })).status, 404);
+  assert.ok(!('remotePending' in await (await tab.call('/api/state')).json()));
   await tab.plane.stop();
   const desktop = await start('app.sock', { remoteEngine: provider });
   try {
@@ -214,11 +289,32 @@ try {
     assert.ok(!text.includes(new URL(link).searchParams.get('token')));
     assert.equal((await desktop.call('/api/remote-engine/open', {})).status, 200);
     assert.equal(opened.length, 1);
+
+    // The same id waits on both machines: each answer goes to the engine it was meant for.
+    const state = async () => (await desktop.call('/api/state')).json();
+    assert.deepEqual((await state()).remotePending, []);
+    const there = ask('uptime');
+    await until(() => engine.requests().length === 1, 'the request of the other machine');
+    const [{ id, ...asked }] = (await state()).remotePending;
+    assert.deepEqual([asked.engine, asked.server, asked.command, asked.whole], ['nas', 'prod', 'uptime', true]);
+    const here = requestDecision({ ...buildRequest({ name: 'local' }, 'ssh_execute', {}, 'reboot'), id },
+      { socketPath: path.join(home, 'app.sock'), timeoutMs: 8000 });
+    await until(() => desktop.plane.pending.size === 1, 'the request of this machine');
+    for (const body of [{}, { id }, { id, decision: 'maybe' }, { id: 5, decision: 'allow' }]) {
+      assert.equal((await desktop.call('/api/remote-engine/decide', body)).status, 400, JSON.stringify(body));
+    }
+    assert.equal((await desktop.call('/api/remote-engine/decide', { id, decision: 'allow' })).status, 200);
+    assert.equal((await there).decision, 'allow');
+    assert.equal(desktop.plane.pending.size, 1, 'the one of this machine still waits');
+    const late = await desktop.call('/api/remote-engine/decide', { id, decision: 'allow' });
+    assert.deepEqual([late.status, (await late.json()).code], [409, 'not-waiting']);
+    assert.equal((await desktop.call('/api/decide', { id, decision: 'deny' })).status, 200);
+    assert.equal((await here).decision, 'deny');
     assert.equal((await (await desktop.call('/api/remote-engine/disconnect', {})).json()).status, 'disconnected');
   } finally {
     await desktop.plane.stop();
   }
-  ok('the window connects, opens and disconnects through the control plane; a browser tab has no such endpoint');
+  ok('the window connects, decides, opens and disconnects through the control plane; a browser tab has no such endpoint');
 
   console.log(`\n✅ ${passed} checks passed`);
 } finally {

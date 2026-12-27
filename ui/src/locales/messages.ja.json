@@ -429,7 +429,7 @@
   "Remote engine": "リモートエンジン",
   "remote engine connected": "リモートエンジン接続中",
   "Follow an engine on another machine": "別のマシンのエンジンを監視する",
-  "Its approval requests arrive here as notifications, and its interface opens in a window of its own. The connection goes through SSH: that engine opens nothing on its network. This machine’s own engine keeps working as before.": "承認リクエストはここに通知として届き、インターフェースは専用のウィンドウで開きます。接続は SSH を経由するため、エンジン側のネットワークには何も公開されません。このマシンのエンジンはこれまでどおり動作します。",
+  "Its approval requests arrive here, in the Waiting screen and as notifications. Its interface opens in a window of its own. The connection goes through SSH: that engine opens nothing on its network. This machine’s own engine keeps working as before.": "承認リクエストはここに届き、「承認待ち」画面と通知で表示されます。インターフェースは専用のウィンドウで開きます。接続は SSH を経由するため、エンジン側のネットワークには何も公開されません。このマシンのエンジンはこれまでどおり動作します。",
   "SSH server": "SSH サーバー",
   "Choose a server": "サーバーを選択",
   "Add the machine under Servers first.": "先に「サーバー」でマシンを追加してください。",
@@ -469,5 +469,10 @@
   "They follow this engine from another machine and decide on its requests, without a new link after a restart. Remove any you do not recognise.": "これらのアプリは別のマシンからこのエンジンを監視し、その承認リクエストを判断します。再起動後も新しいリンクは不要です。覚えのないものは削除してください。",
   "paired on {{date}}": "{{date}}にペアリング済み",
   "What answers on that port of {{server}} is not the engine this application is paired with, or that engine lost its files. This application keeps trying. If the engine does not come back, forget it and connect with a link.": "{{server}}のそのポートで応答しているのは、このアプリがペアリングしているエンジンではないか、そのエンジンがファイルを失っています。このアプリは接続を試み続けます。エンジンが戻らない場合は、このエンジンの登録を削除してからリンクで接続してください。",
-  "The key of the pairing could not be read on this machine: its keychain may be locked. Unlock it, then choose Connect.": "このPCでペアリングの鍵を読み取れませんでした。OSのキーチェーンがロックされている可能性があります。ロックを解除してから、「接続」を選択してください。"
+  "The key of the pairing could not be read on this machine: its keychain may be locked. Unlock it, then choose Connect.": "このPCでペアリングの鍵を読み取れませんでした。OSのキーチェーンがロックされている可能性があります。ロックを解除してから、「接続」を選択してください。",
+  "expires in {{v0}}": "{{v0}}後に期限切れ",
+  "engine on {{v0}}": "{{v0}}のエンジン",
+  "This request is too long to be shown here in full. Read it in that engine’s window before approving it.": "このリクエストは長すぎて、ここでは全文を表示できません。承認する前に、そのエンジンのウィンドウで全文を確認してください。",
+  "That request was no longer waiting: it expired, or was answered elsewhere. Your decision was not used.": "そのリクエストはすでに承認待ちではありませんでした。期限切れになったか、別の場所で応答済みです。あなたの決定は反映されませんでした。",
+  "Your decision may not have arrived. If the request is still in the list, decide again.": "決定が届いていない可能性があります。リクエストがまだ一覧にある場合は、もう一度決定してください。"
 }

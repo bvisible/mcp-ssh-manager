@@ -6,8 +6,9 @@
  * desktop application goes to it instead, over SSH: a local port here, forwarded to the control
  * plane's own port there, and the link `ssh-manager control` printed for the token.
  *
- * This file holds the connection and the list of requests waiting over there; drawing the window
- * and raising notifications is the application's part (desktop/electron/main.js). The token is a
+ * This file holds the connection and the list of requests waiting over there, and gives that engine
+ * the answers of the Waiting screen here. Drawing its own window and raising notifications is the
+ * application's part (desktop/electron/main.js). The token is a
  * key to that engine: it is kept in memory, never written, and never part of `snapshot()`.
  *
  * The link serves one run of the engine. When the person asks for more than that, the application
@@ -35,15 +36,20 @@ const READ_TIMEOUT_MS = 60000;
 const MAX_STATE_BYTES = 32 * 1024 * 1024;
 /** Any other answer: a challenge, a token, an error. */
 const MAX_ANSWER_BYTES = 64 * 1024;
-/** How many waiting requests are kept, and how long their words may be. */
+/** How many waiting requests are kept, and how much of a command, or of a call's arguments. */
 const MAX_WAITING = 200;
+const MAX_SHOWN = 16 * 1024;
+const MAX_DEPTH = 10;
+/** The longest a timer runs, hence the longest an engine can wait for a decision. */
+const MAX_DURATION_MS = 2 ** 31 - 1;
 const TOKEN = /^[0-9a-f]{32,128}$/i;
 /** What trying again cannot repair: a person has to do something first. */
 const FINAL = new Set(['link-refused', 'pairing-refused', 'pairing-locked', 'ssh-refused']);
 
 /**
  * @typedef {'link-invalid'|'link-refused'|'ssh-refused'|'ssh-failed'|'engine-unreachable'
- *   |'pairing-refused'|'pairing-mismatch'|'pairing-locked'|'pairing-unsupported'|'pairing-failed'|'pairing-left'} RemoteEngineCode
+ *   |'pairing-refused'|'pairing-mismatch'|'pairing-locked'|'pairing-unsupported'|'pairing-failed'|'pairing-left'
+ *   |'not-waiting'} RemoteEngineCode
  *
  * @typedef {Object} RemoteEngineSnapshot
  * @property {'disconnected'|'connecting'|'connected'|'reconnecting'} status
@@ -75,25 +81,84 @@ const FINAL = new Set(['link-refused', 'pairing-refused', 'pairing-locked', 'ssh
  */
 
 /**
- * A waiting request as this machine keeps it: the few words a menu and a notification show.
+ * A waiting request as this machine keeps it.
  *
- * The other machine writes them, and may be less trusted than this one: only text, of a bounded
- * length, is taken. Everything else about a request is shown by that engine's own page.
+ * The other machine writes it, and may be less trusted than this one: only what a request is made
+ * of is taken, of a bounded length. `whole` is false when something was left out: half a command is
+ * how the wrong thing gets approved, so such a request is read in that engine's own window.
+ *
+ * @typedef {Object} WaitingRequest
+ * @property {string} id
+ * @property {string} server - As that engine names it
+ * @property {string} host
+ * @property {string} user
+ * @property {string} mode
+ * @property {string} tool
+ * @property {string} command - As it was written, line breaks included
+ * @property {object} [args] - Without a command only: they are then what is shown
+ * @property {boolean} destructive
+ * @property {boolean} whole
+ * @property {number} since - Epoch ms, by the clock of this machine
+ * @property {number} [until] - When that engine gives up, if it says so
+ *
+ * @typedef {Omit<WaitingRequest, 'since'|'until'> & {engine: string, waitingMs: number, expiresInMs?: number}} RemoteRequest
+ *   `engine` is the SSH server that engine is reached through
  *
  * @param {any} request
- * @returns {Array<{id: string, server: string, tool: string, command: string, destructive: boolean}>}
+ * @returns {WaitingRequest[]} One, or none for something that is not a request
  */
 function described(request) {
   if (typeof request?.id !== 'string' || !request.id || request.id.length > 100) return [];
+  let whole = true;
   /** @param {unknown} value @param {number} length */
-  const words = (value, length) => (typeof value === 'string' ? value.slice(0, length).replace(/\s+/g, ' ') : '');
-  return [{
+  const text = (value, length) => {
+    const written = typeof value === 'string' ? value : '';
+    if ((value !== undefined && value !== null && typeof value !== 'string') || written.length > length) whole = false;
+    return written.slice(0, length);
+  };
+  /** @param {unknown} value @param {number} length */
+  const words = (value, length) => text(value, length).replace(/\s+/g, ' ');
+  const command = text(request.command, MAX_SHOWN);
+  // Only a request without a command is shown by its arguments, a deploy for instance.
+  let args;
+  if (!command && request.args && typeof request.args === 'object') {
+    if (nestedWithin(request.args, MAX_DEPTH) && JSON.stringify(request.args).length <= MAX_SHOWN) args = request.args;
+    else whole = false;
+  }
+  /** @param {unknown} ms */
+  const duration = ms => (typeof ms === 'number' && ms >= 0 && ms <= MAX_DURATION_MS ? ms : undefined);
+  const now = Date.now();
+  const left = duration(request.expiresInMs);
+  const kept = {
     id: request.id,
     server: words(request.server, 60),
+    host: words(request.host, 255),
+    user: words(request.user, 60),
+    mode: words(request.mode, 20),
     tool: words(request.tool, 60),
-    command: words(request.command, 1000),
+    command,
+    ...(args && { args }),
     destructive: request.destructive === true,
-  }];
+    since: now - (duration(request.waitingMs) ?? 0),
+    ...(left !== undefined && { until: now + left }),
+  };
+  return [{ ...kept, whole }];
+}
+
+/** Whether a value read from JSON is nested no deeper than that. @param {unknown} value @param {number} levels @returns {boolean} */
+function nestedWithin(value, levels) {
+  if (!value || typeof value !== 'object') return true;
+  return levels > 0 && Object.values(value).every(inner => nestedWithin(inner, levels - 1));
+}
+
+/** @param {any[]} listed @returns {WaitingRequest[]} An id stands for one request, the first that has it. */
+function waitingRequests(listed) {
+  const kept = new Map();
+  for (const request of listed.flatMap(described)) {
+    if (!kept.has(request.id)) kept.set(request.id, request);
+    if (kept.size === MAX_WAITING) break;
+  }
+  return [...kept.values()];
 }
 
 /**
@@ -146,7 +211,7 @@ export class RemoteEngine {
     this.listeners = new Set();
     /** @type {Session|null} */
     this.session = null;
-    /** @type {ReturnType<typeof described>} Requests waiting over there. */
+    /** @type {WaitingRequest[]} Requests waiting over there. */
     this.pending = [];
     /** @type {{status: RemoteEngineSnapshot['status'], server?: string, code?: RemoteEngineCode, error?: string}} */
     this.state = { status: 'disconnected' };
@@ -165,6 +230,41 @@ export class RemoteEngine {
   /** Whether the application is to follow the paired engine when it starts. */
   get follow() {
     return Boolean(this.record && this.record.follow !== false);
+  }
+
+  /** @returns {RemoteRequest[]} What waits over there, as the Waiting screen here shows it */
+  requests() {
+    const now = Date.now();
+    const engine = this.state.server ?? '';
+    return this.pending.map(({ since, until, ...request }) => ({
+      ...request,
+      engine,
+      waitingMs: Math.max(0, now - since),
+      ...(until !== undefined && { expiresInMs: Math.max(0, until - now) }),
+    }));
+  }
+
+  /**
+   * Answer a request waiting over there. Only one this machine lists: an answer is to what was shown.
+   * @param {string} id
+   * @param {'allow'|'deny'} decision
+   */
+  async decide(id, decision) {
+    const { session } = this;
+    const gone = () => failure('not-waiting', 'That request is no longer waiting');
+    if (!session?.live || !this.pending.some(request => request.id === id)) throw gone();
+    let answered = true;
+    try {
+      await this.#ask(session, 'POST', '/api/decide', { id, decision });
+    } catch (error) {
+      if (error.status !== 409) throw error;
+      answered = false;
+    }
+    if (this.session === session && this.pending.some(request => request.id === id)) {
+      this.pending = this.pending.filter(request => request.id !== id);
+      this.#tell();
+    }
+    if (!answered) throw gone();
   }
 
   /** @param {(snapshot: RemoteEngineSnapshot) => void} listener */
@@ -603,7 +703,7 @@ export class RemoteEngine {
           throw failure('engine-unreachable', `What answers on port ${session.port} of ${session.server} is not a control plane`);
         }
         if (session.closed) return;
-        this.pending = pending.flatMap(described).slice(0, MAX_WAITING);
+        this.pending = waitingRequests(pending);
         if (session.live) this.#tell();
       } while (session.readAgain);
     };

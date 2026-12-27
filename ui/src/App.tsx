@@ -11,7 +11,7 @@ import { OptionsPage } from '@/pages/OptionsPage';
 import { TerminalPage } from '@/pages/TerminalPage';
 import { useWorkspace } from '@/stores/workspace';
 import { useServersStore } from '@/stores/servers.store';
-import { state, migration, QUEUE_EVENTS } from '@/lib/api';
+import { state, migration, changesQueue } from '@/lib/api';
 import { ConnectionBanner } from '@/components/layout/ConnectionStatus';
 import { ensurePermission, notifyApproval, clearApproval, clearAll } from '@/lib/notify';
 import { DroppedFilesDialog } from '@/components/DroppedFilesDialog';
@@ -56,7 +56,7 @@ export function App() {
       try {
         const current = await state.get();
         if (cancelled) return;
-        setPendingCount(current.pending.length);
+        setPendingCount(current.pending.length, current.remotePending?.length ?? 0);
 
         const waiting = new Set(current.pending.map(request => request.id));
         // Gone from the queue means answered or expired; a notification for a
@@ -78,8 +78,7 @@ export function App() {
 
     void refresh();
     const stop = state.subscribe(event => {
-      if ((QUEUE_EVENTS as readonly string[]).includes(event.type)
-        || (event.type === 'connection' && event.status === 'connected')) void refresh();
+      if (changesQueue(event)) void refresh();
       if (event.type === 'servers') void loadServers();
     });
     return () => { cancelled = true; stop(); clearAll(); };

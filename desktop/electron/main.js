@@ -261,6 +261,8 @@ async function startControlPlane() {
       forget: () => remoteEngine.forget(),
       disconnect: () => remoteEngine.leave(),
       open: showRemoteWindow,
+      requests: () => remoteEngine.requests(),
+      decide: (id, decision) => remoteEngine.decide(id, decision),
       subscribe: listener => remoteEngine.subscribe(listener),
     },
     // Packaged, `dist/ui` sits next to the engine rather than in the source

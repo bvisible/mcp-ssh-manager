@@ -36,14 +36,14 @@ export async function reportCommand(approvalSocket: string, command: string, out
 export function requestApproval(
   approvalSocket: string,
   command: string | undefined,
-  /** A tool other than ssh_execute, and the arguments the engine would send with it. */
-  extra: { tool?: string; args?: Record<string, unknown> } = {},
+  /** A tool other than ssh_execute, the arguments the engine would send with it, and its deadline. */
+  extra: { tool?: string; args?: Record<string, unknown>; timeoutMs?: number } = {},
 ) {
   const id = crypto.randomUUID();
   const decision = new Promise<{ decision: string }>((resolve, reject) => {
     let buffer = '';
     const socket = net.createConnection(approvalSocket, () => {
-      socket.write(`${JSON.stringify({ id, server: 'fixture', tool: extra.tool ?? 'ssh_execute', command, args: extra.args })}\n`);
+      socket.write(`${JSON.stringify({ id, server: 'fixture', tool: extra.tool ?? 'ssh_execute', command, args: extra.args, timeoutMs: extra.timeoutMs })}\n`);
     });
     socket.once('error', reject);
     socket.on('data', chunk => { buffer += chunk; });

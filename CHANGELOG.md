@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The requests of an engine you follow on another machine now wait in the main Waiting screen too** (#229), next to those of your
+  own machine, with a badge that names the server the engine is on. You approve or refuse them there; the answer goes over the same
+  SSH connection. The count on *Waiting* and the line above the servers include them. A request too long to be shown whole is
+  approved in that engine's own window only, as before. This works with an engine of version 4.5.0 or later.
+- **The Waiting screen shows how long is left to answer** (#229). The engine says when it gives up: with an older engine the screen
+  shows the wait alone.
+
+### Fixed
+
+- **The waiting time on a request stayed where it was** (#229), often at 0 s, until something else happened on the queue. It now
+  counts second by second.
+- **A decision that came too late, or that may not have arrived, looked like any other.** The Waiting screen now says so.
+- An approval line that is not a request could stop the control plane. Only programs of your own user can write to that socket.
+
 ## [4.6.3] - 2026-12-27
 
 **A security fix for `windows` servers in `restricted`, in `readonly` or with approval of destructive commands.** What you may

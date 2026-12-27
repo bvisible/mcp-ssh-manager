@@ -65,7 +65,7 @@ export function RemoteEnginePanel() {
     <div className="max-w-3xl space-y-4">
       <div className="rounded-lg border border-border bg-card p-4">
         <h2 className="text-sm font-medium">{tr("Follow an engine on another machine")}</h2>
-        <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{tr("Its approval requests arrive here as notifications, and its interface opens in a window of its own. The connection goes through SSH: that engine opens nothing on its network. This machine’s own engine keeps working as before.")}</p>
+        <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{tr("Its approval requests arrive here, in the Waiting screen and as notifications. Its interface opens in a window of its own. The connection goes through SSH: that engine opens nothing on its network. This machine’s own engine keeps working as before.")}</p>
       </div>
 
       <div className="rounded-lg border border-border bg-card p-4">

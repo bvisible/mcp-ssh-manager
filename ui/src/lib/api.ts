@@ -576,6 +576,23 @@ export interface ApprovalRequest {
  */
 export interface PendingRequest extends ApprovalRequest {
   waitingMs: number;
+  /** What is left before the engine gives up; absent for an engine that does not say. */
+  expiresInMs?: number;
+}
+
+/** A request waiting on an engine followed on another machine (src/remote-engine.js). */
+export interface RemotePendingRequest extends PendingRequest {
+  /** The SSH server that engine is reached through. */
+  engine: string;
+  /** False when it was too long to be taken whole: it is read in that engine's own window. */
+  whole: boolean;
+}
+
+export interface QueueState {
+  pending: PendingRequest[];
+  /** Only inside the desktop application. Their ids are that engine's: never mix the two lists by id. */
+  remotePending?: RemotePendingRequest[];
+  timeline: TimelineEntry[];
 }
 
 export interface TimelineEntry {
@@ -680,7 +697,16 @@ export const hostKeys = {
  * asked went away (`expired`). Listening only for the first leaves a badge
  * showing a number that is no longer true.
  */
-export const QUEUE_EVENTS = ['pending', 'resolved', 'expired'] as const;
+const QUEUE_EVENTS: readonly string[] = ['pending', 'resolved', 'expired'];
+
+/**
+ * Whether the queue is to be read again after an event: it changed here, it may have on an engine
+ * followed elsewhere, or the stream is back after a break nobody could announce anything in.
+ */
+export function changesQueue(event: { type: string; [key: string]: unknown }): boolean {
+  return QUEUE_EVENTS.includes(event.type) || event.type === 'remote-engine'
+    || (event.type === 'connection' && event.status === 'connected');
+}
 
 /** Subscribers to the single event stream, and the stream itself. */
 const handlers = new Set<(event: { type: string; [key: string]: unknown }) => void>();
@@ -693,7 +719,7 @@ function broadcastConnection(status: typeof connectionStatus) {
 }
 
 export const state = {
-  get: () => get<{ pending: PendingRequest[]; timeline: TimelineEntry[] }>('/api/state'),
+  get: () => get<QueueState>('/api/state'),
   streams: () => get<{ streams: LiveStream[] }>('/api/streams'),
   options: () => get<Options>('/api/options'),
   decide: (id: string, approved: boolean) =>
@@ -856,6 +882,9 @@ export const remoteEngine = {
   forget: () => post<RemoteEngine>('/api/remote-engine/forget', {}),
   disconnect: () => post<RemoteEngine>('/api/remote-engine/disconnect', {}),
   open: () => post<RemoteEngine>('/api/remote-engine/open', {}),
+  /** Answer a request of that engine. */
+  decide: (id: string, approved: boolean) =>
+    post<RemoteEngine>('/api/remote-engine/decide', { id, decision: approved ? 'allow' : 'deny' }),
 };
 
 /** An application that follows this engine from another machine. */

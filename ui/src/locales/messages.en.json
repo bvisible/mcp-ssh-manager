@@ -429,7 +429,7 @@
   "Remote engine": "Remote engine",
   "remote engine connected": "remote engine connected",
   "Follow an engine on another machine": "Follow an engine on another machine",
-  "Its approval requests arrive here as notifications, and its interface opens in a window of its own. The connection goes through SSH: that engine opens nothing on its network. This machine’s own engine keeps working as before.": "Its approval requests arrive here as notifications, and its interface opens in a window of its own. The connection goes through SSH: that engine opens nothing on its network. This machine’s own engine keeps working as before.",
+  "Its approval requests arrive here, in the Waiting screen and as notifications. Its interface opens in a window of its own. The connection goes through SSH: that engine opens nothing on its network. This machine’s own engine keeps working as before.": "Its approval requests arrive here, in the Waiting screen and as notifications. Its interface opens in a window of its own. The connection goes through SSH: that engine opens nothing on its network. This machine’s own engine keeps working as before.",
   "SSH server": "SSH server",
   "Choose a server": "Choose a server",
   "Add the machine under Servers first.": "Add the machine under Servers first.",
@@ -469,5 +469,10 @@
   "They follow this engine from another machine and decide on its requests, without a new link after a restart. Remove any you do not recognise.": "They follow this engine from another machine and decide on its requests, without a new link after a restart. Remove any you do not recognise.",
   "paired on {{date}}": "paired on {{date}}",
   "What answers on that port of {{server}} is not the engine this application is paired with, or that engine lost its files. This application keeps trying. If the engine does not come back, forget it and connect with a link.": "What answers on that port of {{server}} is not the engine this application is paired with, or that engine lost its files. This application keeps trying. If the engine does not come back, forget it and connect with a link.",
-  "The key of the pairing could not be read on this machine: its keychain may be locked. Unlock it, then choose Connect.": "The key of the pairing could not be read on this machine: its keychain may be locked. Unlock it, then choose Connect."
+  "The key of the pairing could not be read on this machine: its keychain may be locked. Unlock it, then choose Connect.": "The key of the pairing could not be read on this machine: its keychain may be locked. Unlock it, then choose Connect.",
+  "expires in {{v0}}": "expires in {{v0}}",
+  "engine on {{v0}}": "engine on {{v0}}",
+  "This request is too long to be shown here in full. Read it in that engine’s window before approving it.": "This request is too long to be shown here in full. Read it in that engine’s window before approving it.",
+  "That request was no longer waiting: it expired, or was answered elsewhere. Your decision was not used.": "That request was no longer waiting: it expired, or was answered elsewhere. Your decision was not used.",
+  "Your decision may not have arrived. If the request is still in the list, decide again.": "Your decision may not have arrived. If the request is still in the list, decide again."
 }

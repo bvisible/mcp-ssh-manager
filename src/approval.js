@@ -270,7 +270,8 @@ export function requestDecision(request, options = {}) {
     let buffer = '';
 
     socket.on('connect', () => {
-      socket?.write(`${JSON.stringify(request)}\n`);
+      // With the deadline, so that the screen can say how long is left to answer.
+      socket?.write(`${JSON.stringify({ ...request, timeoutMs })}\n`);
     });
 
     socket.on('data', chunk => {

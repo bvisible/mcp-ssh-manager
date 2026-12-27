@@ -429,7 +429,7 @@
   "Remote engine": "Moteur distant",
   "remote engine connected": "moteur distant connecté",
   "Follow an engine on another machine": "Suivre un moteur sur une autre machine",
-  "Its approval requests arrive here as notifications, and its interface opens in a window of its own. The connection goes through SSH: that engine opens nothing on its network. This machine’s own engine keeps working as before.": "Ses demandes d’approbation arrivent ici en notifications, et son interface s’ouvre dans sa propre fenêtre. La connexion passe par SSH : ce moteur n’ouvre rien sur son réseau. Le moteur de cette machine continue comme avant.",
+  "Its approval requests arrive here, in the Waiting screen and as notifications. Its interface opens in a window of its own. The connection goes through SSH: that engine opens nothing on its network. This machine’s own engine keeps working as before.": "Ses demandes d’approbation arrivent ici, dans l’écran « En attente » et en notifications. Son interface s’ouvre dans sa propre fenêtre. La connexion passe par SSH : ce moteur n’ouvre rien sur son réseau. Le moteur de cette machine continue comme avant.",
   "SSH server": "Serveur SSH",
   "Choose a server": "Choisir un serveur",
   "Add the machine under Servers first.": "Ajoutez d’abord la machine dans Serveurs.",
@@ -469,5 +469,10 @@
   "They follow this engine from another machine and decide on its requests, without a new link after a restart. Remove any you do not recognise.": "Elles suivent ce moteur depuis une autre machine et décident de ses demandes, sans nouveau lien après un redémarrage. Retirez celles que vous ne reconnaissez pas.",
   "paired on {{date}}": "appairé le {{date}}",
   "What answers on that port of {{server}} is not the engine this application is paired with, or that engine lost its files. This application keeps trying. If the engine does not come back, forget it and connect with a link.": "Ce qui répond sur ce port de {{server}} n’est pas le moteur avec lequel cette application est appairée, ou ce moteur a perdu ses fichiers. Cette application continue d’essayer. Si le moteur ne revient pas, oubliez-le puis connectez-vous avec un lien.",
-  "The key of the pairing could not be read on this machine: its keychain may be locked. Unlock it, then choose Connect.": "La clé de l’appairage n’a pas pu être lue sur cette machine : le trousseau de mots de passe du système est peut-être verrouillé. Déverrouillez-le, puis choisissez « Se connecter »."
+  "The key of the pairing could not be read on this machine: its keychain may be locked. Unlock it, then choose Connect.": "La clé de l’appairage n’a pas pu être lue sur cette machine : le trousseau de mots de passe du système est peut-être verrouillé. Déverrouillez-le, puis choisissez « Se connecter ».",
+  "expires in {{v0}}": "expire dans {{v0}}",
+  "engine on {{v0}}": "moteur de {{v0}}",
+  "This request is too long to be shown here in full. Read it in that engine’s window before approving it.": "Cette demande est trop longue pour être affichée ici en entier. Lisez-la dans la fenêtre de ce moteur avant de l’approuver.",
+  "That request was no longer waiting: it expired, or was answered elsewhere. Your decision was not used.": "Cette demande n’attendait plus : elle a expiré, ou elle a reçu une réponse ailleurs. Votre décision n’a pas été prise en compte.",
+  "Your decision may not have arrived. If the request is still in the list, decide again.": "Votre décision n’est peut-être pas arrivée. Si la demande figure toujours dans la liste, décidez à nouveau."
 }
