@@ -16,7 +16,6 @@ test('a server is renamed in its form, and keeps its password, its approval and 
   await page.request.post(apiUrl(app, '/api/groups'), { data: { name: 'fleet', servers: ['web', 'web_backup'] } });
 
   await page.goto(app.url);
-  await page.getByRole('button', { name: 'Toggle edit mode' }).click();
   await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
   const form = page.getByRole('dialog', { name: 'Edit web', exact: true });
   const name = form.getByLabel('Name', { exact: true });

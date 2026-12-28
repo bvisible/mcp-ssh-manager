@@ -18,7 +18,7 @@ import readline from 'readline';
 import { writeRecoveryFile, readRecoveryFile, describeRecoveryFile } from '../src/vault-recovery.js';
 import { SecretStore, defaultVaultPath, SECRET_FIELDS } from '../src/secret-store.js';
 import { defaultSocketPath, isControlPlaneListening, VALID_APPROVAL_MODES } from '../src/approval.js';
-import { ConfigLoader } from '../src/config-loader.js';
+import { ConfigLoader, declaredOutsideVault } from '../src/config-loader.js';
 import { renamedFrom } from '../src/server-aliases.js';
 import { envFileChoice } from '../src/config-paths.js';
 import { GREEN, YELLOW, RED, DIM, RESET } from './style.js';
@@ -274,8 +274,16 @@ async function cmdAdd(store, name) {
 
 async function cmdRemove(store, name) {
   if (!name) { console.error(`${RED}Usage: ssh-manager vault remove <name>${RESET}`); process.exit(1); }
+  const held = store.exists() ? store.read().servers : {};
   if (store.removeServer(name)) {
     console.log(`${GREEN}✓${RESET} "${name.toLowerCase()}" removed from the vault.`);
+    const loader = new ConfigLoader();
+    await loader.load({ vaultPath: null });
+    const place = declaredOutsideVault(loader, held)[name.toLowerCase()];
+    if (place !== undefined) {
+      console.log(`${YELLOW}${place ?? 'The environment'} still declares this server.${RESET} Your agents will keep reaching it, `
+        + 'with the settings found there and without approval. Remove it there too to cut it off.');
+    }
   } else {
     console.log(`${YELLOW}"${name}" is not in the vault.${RESET}`);
     process.exit(1);

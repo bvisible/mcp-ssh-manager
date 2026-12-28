@@ -6,7 +6,6 @@ const GUARD_RAIL = 'It is a guard rail, not a guarantee';
 test('the form says what Read only refuses, and where denied patterns apply', async ({ page, app }) => {
   await page.request.post(apiUrl(app, '/api/servers'), { data: { name: 'web', host: '127.0.0.1', port: 9, user: 'u' } });
   await page.goto(app.url);
-  await page.getByRole('button', { name: 'Toggle edit mode' }).click();
   await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
   const form = page.getByRole('dialog', { name: 'Edit web', exact: true });
   const mode = form.getByLabel('Mode', { exact: true });

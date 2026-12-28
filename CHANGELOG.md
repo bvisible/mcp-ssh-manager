@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Every server shows *Edit* and *Delete***, on its card and in the list (#261). They were behind a pencil without a word in the
+  header of *Servers*, and took the place of *Files* and *Shell* while it was on. The pencil is gone.
+- **Deleting a server asks first**, and names it. One click used to delete it, credentials included. The question also says when a
+  `.env`, a TOML file or the environment still declares the server: the agents then keep reaching it, with the settings of that place
+  and without approval, until it is removed there too. `ssh-manager vault remove` says the same after it has removed the server, and
+  still asks nothing.
+
+### Fixed
+
+- A deletion that failed said nothing. The question now stays open with the reason.
+- In a narrow window, a row of the list pushed its buttons out of sight and broke the approval label over two lines.
+
 ## [4.8.0] - 2026-12-28
 
 ### Added

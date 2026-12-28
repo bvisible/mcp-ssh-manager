@@ -23,7 +23,6 @@ export function ServerGrid({
   const getFilteredServers = useServersStore((s) => s.getFilteredServers)
   const servers = useServersStore((s) => s.servers)
   const searchQuery = useServersStore((s) => s.searchQuery)
-  const editMode = useServersStore((s) => s.editMode)
   const viewMode = useServersStore((s) => s.viewMode)
   const filteredServers = getFilteredServers()
   const categories = getServersByCategory()
@@ -73,7 +72,6 @@ export function ServerGrid({
           key={categoryName}
           name={categoryName}
           servers={servers}
-          editMode={editMode}
           viewMode={viewMode}
           onEditServer={onEditServer}
           onDeleteServer={onDeleteServer}

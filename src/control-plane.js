@@ -39,7 +39,7 @@ import { fileURLToPath } from 'url';
 import { logger } from './logger.js';
 import { safeInteger } from './shell-quote.js';
 import { SecretStore, defaultVaultPath, SECRET_FIELDS, publicServerConfig } from './secret-store.js';
-import { ConfigLoader } from './config-loader.js';
+import { ConfigLoader, declaredOutsideVault } from './config-loader.js';
 import { serializeRecovery, decryptRecoveryContent } from './vault-recovery.js';
 import { StreamRegistry, listenForStreams, streamSocketPath } from './live-stream.js';
 import { appendCommand, readCommandLog, trimCommandLog, clearCommandLog, commandLogPath, recordsOutput } from './command-log.js';
@@ -1628,6 +1628,7 @@ export class ControlPlane {
 
       return this.#json(res, 200, {
         pending,
+        declared: declaredOutsideVault(loader, held),
         inVault: Object.keys(held).length,
         envPath: loader.envPath ?? null,
         // A vault with no recovery file is a vault that does not survive this

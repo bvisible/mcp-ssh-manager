@@ -20,14 +20,12 @@ interface ServersState {
    *  filter left on from last week is a list that looks short for no reason. */
   categoryFilter: string | null;
   viewMode: 'grid' | 'list';
-  editMode: boolean;
   sortBy: 'name' | 'host';
   sortDirection: 'asc' | 'desc';
 
   setSearchQuery: (query: string) => void;
   setCategoryFilter: (category: string | null) => void;
   setViewMode: (mode: 'grid' | 'list') => void;
-  setEditMode: (edit: boolean) => void;
   setSortBy: (field: 'name' | 'host') => void;
   setSortDirection: (direction: 'asc' | 'desc') => void;
 
@@ -47,7 +45,6 @@ export const useServersStore = create<ServersState>((set, get) => ({
   searchQuery: '',
   categoryFilter: null,
   viewMode: 'grid',
-  editMode: false,
   sortBy: 'name',
   sortDirection: 'asc',
 
@@ -57,7 +54,6 @@ export const useServersStore = create<ServersState>((set, get) => ({
     useSettingsStore.getState().updateSetting('serverViewMode', viewMode);
     set({ viewMode });
   },
-  setEditMode: editMode => set({ editMode }),
   setSortBy: sortBy => set({ sortBy }),
   setSortDirection: sortDirection => set({ sortDirection }),
 

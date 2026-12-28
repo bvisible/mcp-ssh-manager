@@ -194,6 +194,11 @@ ssh-manager vault import          # reads configured .env / TOML, encrypts, writ
 ever. Removing secrets from it is a separate decision, and one to make only
 after the next section.
 
+The same goes for a server you delete from the vault, with *Delete* on its card or
+with `ssh-manager vault remove`. If your `.env` or TOML file still declares it, agents
+keep reaching it with the settings of that file, and without approval. Both tell you
+when that is the case; remove it from the file too to cut it off.
+
 For an existing npm setup, open `ssh-manager control` and choose **Import it**
 from the banner. For a new setup, the illustrated welcome takes you directly to
 **Add a server** or **Import servers**. Neither flow is shown by the headless engine.

@@ -21,13 +21,12 @@ import { tr, useLocale } from '@/lib/i18n'
 
 interface ServerCardProps {
   server: ServerConfig
-  editMode: boolean
   viewMode: 'grid' | 'list'
   onEdit: (server: ServerConfig) => void
   onDelete: (server: ServerConfig) => void
 }
 
-export function ServerCard({ server, editMode, viewMode, onEdit, onDelete }: ServerCardProps) {
+export function ServerCard({ server, viewMode, onEdit, onDelete }: ServerCardProps) {
   useLocale();
   const { t } = useTranslation()
   const { addTab, activateTab } = useWorkspaceStore()
@@ -126,20 +125,21 @@ export function ServerCard({ server, editMode, viewMode, onEdit, onDelete }: Ser
     return (
       <>
         <div
+          data-server={server.name}
           className={cn(
-            'group flex items-center gap-3 border-b border-border-subtle px-4 py-2.5 transition-colors last:border-b-0',
-            'hover:bg-card-hover',
-            editMode && 'bg-destructive-light/40'
+            'flex items-center gap-3 border-b border-border-subtle px-4 py-2.5 transition-colors last:border-b-0',
+            'hover:bg-card-hover'
           )}
         >
           <span
             aria-hidden="true"
             className={cn('h-2 w-2 shrink-0 rounded-full', isConnected ? 'bg-success' : 'bg-border')}
           />
-          <span className="w-[160px] shrink-0 truncate text-sm font-bold text-foreground">
+          {/* The name and the address give way in a narrow window, so that the actions never do. */}
+          <span title={server.name} className="w-[160px] min-w-20 truncate text-sm font-bold text-foreground">
             {server.name}
           </span>
-          <span className="w-[220px] shrink-0 truncate font-mono text-xs text-muted-foreground">
+          <span title={address} className="w-[220px] min-w-0 truncate font-mono text-xs text-muted-foreground">
             {address}
           </span>
           <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
@@ -147,40 +147,16 @@ export function ServerCard({ server, editMode, viewMode, onEdit, onDelete }: Ser
           </span>
 
           <ServerProtection server={server} />
-          {!editMode && isConnected && (
+          {isConnected && (
             <span className="shrink-0 text-xs font-bold text-success">{openLabel}</span>
           )}
 
-          {/* Actions */}
-          <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-            {editMode ? (
-              <>
-                <ActionButton
-                  icon={Pencil}
-                  tooltip={t('actions.edit')}
-                  onClick={() => onEdit(server)}
-                />
-                <ActionButton
-                  icon={Trash2}
-                  tooltip={t('actions.delete')}
-                  onClick={() => onDelete(server)}
-                  variant="destructive"
-                />
-              </>
-            ) : (
-              <>
-                <ActionButton
-                  icon={FolderOpen}
-                  tooltip={t('actions.browse')}
-                  onClick={openFileBrowser}
-                />
-                <ActionButton
-                  icon={Terminal}
-                  tooltip={t('actions.connect')}
-                  onClick={openSshTerminal}
-                />
-              </>
-            )}
+          {/* Always there: shown on hover only, they were found by nobody who was not already pointing at them. */}
+          <div className="flex shrink-0 items-center gap-0.5">
+            <ActionButton action="files" icon={FolderOpen} tooltip={t('actions.browse')} onClick={openFileBrowser} />
+            <ActionButton action="shell" icon={Terminal} tooltip={t('actions.connect')} onClick={openSshTerminal} />
+            <ActionButton action="edit" icon={Pencil} tooltip={t('actions.edit')} onClick={() => onEdit(server)} />
+            <ActionButton action="delete" icon={Trash2} tooltip={t('actions.delete')} onClick={() => onDelete(server)} variant="destructive" />
           </div>
         </div>
         {dialogEl}
@@ -188,16 +164,16 @@ export function ServerCard({ server, editMode, viewMode, onEdit, onDelete }: Ser
     )
   }
 
-  // Grid mode (default). The actions are labelled buttons, always visible:
+  // Grid mode (default). The actions are labelled buttons, always visible, editing and deleting included:
   // two unlabelled glyphs that appeared on hover were the main thing a card is
   // for, and the least discoverable thing on it.
   return (
     <>
       <article
+        data-server={server.name}
         className={cn(
           'flex min-w-0 flex-col gap-2.5 rounded-xl border border-border bg-card p-4 transition-shadow',
-          'hover:shadow-card-hover',
-          editMode && 'border-destructive/30'
+          'hover:shadow-card-hover'
         )}
       >
         <div className="flex items-center gap-2">
@@ -206,7 +182,7 @@ export function ServerCard({ server, editMode, viewMode, onEdit, onDelete }: Ser
             className={cn('h-2 w-2 shrink-0 rounded-full', isConnected ? 'bg-success' : 'bg-border')}
           />
           <h3 className="min-w-0 flex-1 truncate text-[15px] font-bold text-foreground">{server.name}</h3>
-          {!editMode && isConnected && (
+          {isConnected && (
             <span className="shrink-0 text-xs font-bold text-success">{openLabel}</span>
           )}
         </div>
@@ -217,31 +193,17 @@ export function ServerCard({ server, editMode, viewMode, onEdit, onDelete }: Ser
 
         <ServerProtection server={server} />
 
-        <div className="mt-0.5 flex flex-wrap items-center gap-2">
-          {editMode ? (
-            <>
-              <Button variant="outline" size="sm" onClick={() => onEdit(server)}>
-                <Pencil className="h-3.5 w-3.5" />
-                {t('actions.edit')}
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="text-destructive hover:bg-destructive-light hover:text-destructive"
-                onClick={() => onDelete(server)}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                {t('actions.delete')}
-              </Button>
-            </>
-          ) : (
-            <>
-              <Button variant="outline" size="sm" aria-label={t('actions.browse')} onClick={openFileBrowser}>
-                <FolderOpen className="h-3.5 w-3.5" />{tr("Files")}</Button>
-              <Button variant="outline" size="sm" aria-label={tr("Open a shell")} onClick={openSshTerminal}>
-                <Terminal className="h-3.5 w-3.5" />{tr("Shell")}</Button>
-            </>
-          )}
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+          <Button data-action="files" variant="outline" size="sm" aria-label={t('actions.browse')} onClick={openFileBrowser}>
+            <FolderOpen className="h-3.5 w-3.5" />{tr("Files")}</Button>
+          <Button data-action="shell" variant="outline" size="sm" aria-label={tr("Open a shell")} onClick={openSshTerminal}>
+            <Terminal className="h-3.5 w-3.5" />{tr("Shell")}</Button>
+          <div className="flex items-center">
+            <Button data-action="edit" variant="ghost" size="sm" className="h-7 px-2 text-muted-foreground" onClick={() => onEdit(server)}>
+              {t('actions.edit')}</Button>
+            <Button data-action="delete" variant="ghost" size="sm" className="h-7 px-2 text-muted-foreground hover:bg-destructive-light hover:text-destructive"
+              onClick={() => onDelete(server)}>{t('actions.delete')}</Button>
+          </div>
         </div>
       </article>
       {dialogEl}
@@ -258,29 +220,33 @@ export function ServerCard({ server, editMode, viewMode, onEdit, onDelete }: Ser
 function ServerProtection({ server }: { server: ServerConfig }) {
   useLocale();
   const approval = server.approval ?? 'never';
-  const chip = 'inline-flex h-6 items-center gap-1 rounded-md px-2 text-xs'
-  return <div className="flex flex-wrap items-center gap-1.5">
+  const chip = 'inline-flex h-6 min-w-0 items-center gap-1 rounded-md px-2 text-xs whitespace-nowrap'
+  const asks = approval === 'always' ? tr("Approval: every request") : tr("Approval: destructive")
+  // In a narrow row it gives way after the address, never by breaking a line out of its colour.
+  return <div className="flex min-w-0 shrink-[0.3] flex-wrap items-center gap-1.5">
     {server.mode === 'readonly'
-      ? <span className={cn(chip, 'bg-info-light font-bold text-info')}>{tr("Read only")}</span>
+      ? <span data-protection className={cn(chip, 'bg-info-light font-bold text-info')}>{tr("Read only")}</span>
       : server.mode === 'restricted'
-        ? <span className={cn(chip, 'bg-warning-light font-bold text-warning')}>{tr("Restricted")}</span>
-        : <span className={cn(chip, 'border border-border text-muted-foreground')}>{tr("Unrestricted")}</span>}
+        ? <span data-protection className={cn(chip, 'bg-warning-light font-bold text-warning')}>{tr("Restricted")}</span>
+        : <span data-protection className={cn(chip, 'border border-border text-muted-foreground')}>{tr("Unrestricted")}</span>}
     {approval === 'never'
-      ? <span className={cn(chip, 'border border-border text-muted-foreground')}>{tr("Approval off")}</span>
-      : <span className={cn(chip, 'bg-accent font-bold text-accent-foreground')}>
-        <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-        {approval === 'always' ? tr("Approval: every request") : tr("Approval: destructive")}
+      ? <span data-protection className={cn(chip, 'border border-border text-muted-foreground')}>{tr("Approval off")}</span>
+      : <span data-protection title={asks} className={cn(chip, 'bg-accent font-bold text-accent-foreground')}>
+        <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span className="truncate">{asks}</span>
       </span>}
   </div>;
 }
 
 // Shared action button component
 function ActionButton({
+  action,
   icon: Icon,
   tooltip,
   onClick,
   variant
 }: {
+  action: string
   icon: typeof Monitor
   tooltip: string
   onClick: () => void
@@ -295,6 +261,7 @@ function ActionButton({
           // by a screen reader or reachable by keyboard — without this the
           // buttons announce as nothing at all.
           aria-label={tooltip}
+          data-action={action}
           onClick={(e) => {
             e.stopPropagation()
             onClick()

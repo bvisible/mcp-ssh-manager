@@ -8,10 +8,11 @@
  * from the answer.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Clock, LayoutGrid, List, Pencil, Plus, Search, Download } from 'lucide-react';
+import { Clock, LayoutGrid, List, Plus, Search, Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ServerGrid } from '@/components/servers/ServerGrid';
+import { DeleteServerDialog } from '@/components/servers/DeleteServerDialog';
 import { ServerDialog } from '@/components/servers/ServerDialog';
 import { MigrationBanner } from '@/components/servers/MigrationBanner';
 import { useServersStore } from '@/stores/servers.store';
@@ -27,10 +28,11 @@ import { tr, trn, useLocale } from '@/lib/i18n';
 export function ServersPage() {
   useLocale();
   const {
-    servers, load, remove, error, searchQuery, setSearchQuery, viewMode, setViewMode, editMode, setEditMode,
+    servers, load, error, searchQuery, setSearchQuery, viewMode, setViewMode,
     categoryFilter, setCategoryFilter,
   } = useServersStore();
   const [editing, setEditing] = useState<ServerConfig | null>(null);
+  const [deleting, setDeleting] = useState<ServerConfig | null>(null);
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
   const wantsImport = useWorkspace(state => state.wantsImport);
@@ -95,16 +97,6 @@ export function ServersPage() {
           : undefined}
         actions={
           <>
-            <Button
-              variant={editMode ? 'secondary' : 'ghost'}
-              size="icon"
-              aria-label={tr("Toggle edit mode")}
-              aria-pressed={editMode}
-              title={editMode ? tr("Done editing") : tr("Edit or remove servers")}
-              onClick={() => setEditMode(!editMode)}
-            >
-              <Pencil className="h-4 w-4" />
-            </Button>
             {/* Import sits beside Add, not behind it. It was reachable only from
                 the CLI, which made seven working format readers invisible to
                 anybody who had not read the source. */}
@@ -197,7 +189,7 @@ export function ServersPage() {
         <ServerGrid
           onImportServers={() => setImporting(true)}
           onEditServer={setEditing}
-          onDeleteServer={server => void remove(server.name)}
+          onDeleteServer={setDeleting}
           onAddServer={() => setAdding(true)}
         />
       </div>
@@ -208,6 +200,8 @@ export function ServersPage() {
           onImported={() => { setImporting(false); void load(); }}
         />
       )}
+
+      {deleting && <DeleteServerDialog server={deleting} onClose={() => setDeleting(null)} />}
 
       {(adding || editing) && (
         <ServerDialog

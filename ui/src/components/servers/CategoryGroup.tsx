@@ -9,7 +9,6 @@ import { ServerCard } from './ServerCard'
 interface CategoryGroupProps {
   name: string
   servers: ServerConfig[]
-  editMode: boolean
   viewMode: 'grid' | 'list'
   onEditServer: (server: ServerConfig) => void
   onDeleteServer: (server: ServerConfig) => void
@@ -18,7 +17,6 @@ interface CategoryGroupProps {
 export const CategoryGroup = React.memo(function CategoryGroup({
   name,
   servers,
-  editMode,
   viewMode,
   onEditServer,
   onDeleteServer
@@ -65,7 +63,6 @@ export const CategoryGroup = React.memo(function CategoryGroup({
             <ServerCard
               key={server.id}
               server={server}
-              editMode={editMode}
               viewMode={viewMode}
               onEdit={onEditServer}
               onDelete={onDeleteServer}

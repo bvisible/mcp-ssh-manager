@@ -41,7 +41,6 @@ test('an agent key is saved as the engine reads it, and the other credentials st
   expect(saved.forwardAgent).toBeFalsy();
 
   // Back in the form, the value is there and can be cleared again.
-  await page.getByRole('button', { name: 'Toggle edit mode' }).click();
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   const edit = page.getByRole('dialog', { name: 'Edit prod' });
   await expect(edit.getByLabel('Agent public key', { exact: true })).toHaveValue(publicKey);
@@ -76,7 +75,6 @@ test('switching a server that has a saved password to an agent key says it remov
   await page.request.post(apiUrl(app, '/api/servers'), { data: { name: 'old', host: '127.0.0.1', user: 'deploy', password: 'saved-secret', keyPath: '', forwardAgent: true } });
   await page.goto(app.url);
   // A server already exists, so there is no welcome to close.
-  await page.getByRole('button', { name: 'Toggle edit mode' }).click();
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   const form = page.getByRole('dialog', { name: 'Edit old' });
   const key = form.getByLabel('Agent public key', { exact: true });

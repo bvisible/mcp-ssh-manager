@@ -161,6 +161,20 @@ try {
     assert.match(stdout, /web is skipped: it is pilot in the vault now/);
     assert.deepEqual(store.listServers(), ['fresh', 'pilot'], stdout);
     ok('ssh-manager vault import does not bring the old server back either');
+
+    const removeFrom = (name, envPath) => {
+      const { status, stdout, stderr } = spawnSync(process.execPath, [path.join(repo, 'cli/vault.js'), 'remove', name],
+        { encoding: 'utf8', env: { ...process.env, SSH_MANAGER_HOME: importHome, SSH_ENV_PATH: envPath } });
+      assert.equal(status, 0, stderr);
+      return stdout;
+    };
+    const stillThere = file('still.env', 'SSH_SERVER_WEB_HOST=web.test\n');
+    const said = removeFrom('pilot', stillThere);
+    assert.match(said, /"pilot" removed from the vault/);
+    assert.ok(said.includes(`${stillThere} still declares this server`), said);
+    assert.match(said, /without approval/);
+    assert.doesNotMatch(removeFrom('fresh', stillThere), /still declares/);
+    ok('ssh-manager vault remove says when a file still declares the server');
   }
 
   // ── The control plane ──────────────────────────────────────────────────────
@@ -234,8 +248,21 @@ try {
     const migration = await api('/api/migration');
     assert.deepEqual(migration.pending.map(server => server.name), ['fresh']);
     assert.deepEqual((await api('/api/migration', { servers: ['web', 'fresh'] })).imported, ['fresh']);
-    process.env.SSH_ENV_PATH = path.join(scratch, 'none.env');
     ok('the .env is not offered for import again under the old name');
+
+    // Deleting a server from the vault leaves the file that declares it: agents then reach it through
+    // that file, without its approval. The interface has to know before it deletes (#261).
+    assert.deepEqual(migration.declared, { pilot: process.env.SSH_ENV_PATH });
+    process.env.SSH_CONFIG_PATH = file('declared.toml', '[ssh_servers.db]\nhost="db.test"\n[ssh_servers.nowhere]\nhost="n.test"\n');
+    assert.deepEqual((await api('/api/migration')).declared,
+      { pilot: process.env.SSH_ENV_PATH, fresh: process.env.SSH_ENV_PATH, db: process.env.SSH_CONFIG_PATH });
+    process.env.SSH_CONFIG_PATH = path.join(scratch, 'none.toml');
+    process.env.SSH_ENV_PATH = path.join(scratch, 'none.env');
+    process.env.SSH_SERVER_DB_HOST = 'db.test';
+    assert.deepEqual((await api('/api/migration')).declared, { db: null }, 'the environment is not a file');
+    delete process.env.SSH_SERVER_DB_HOST;
+    assert.deepEqual((await api('/api/migration')).declared, {});
+    ok('the interface is told which servers a file or the environment still declares, by the name they have now');
 
     const preview = await api('/api/import/preview', { filename: 'config', format: 'ssh-config',
       content: Buffer.from('Host web\n  HostName web.test\n  User u\n').toString('base64') });

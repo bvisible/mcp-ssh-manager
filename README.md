@@ -307,6 +307,8 @@ of them, and picked from a list inside any shell.
   <img src="docs/images/v4-servers-app.png" alt="The Servers screen: cards grouped by category" width="900">
 </p>
 
+Every server has its own *Edit* and *Delete*. Deleting asks first, and says when a `.env` or a TOML file still declares the server: agents keep reaching it through that file until you remove it there too.
+
 On the same page: an interactive shell on any server (copy with Ctrl+Shift+C on Windows and Linux, or Ctrl+C on Windows when text is selected; Cmd+C on macOS), saved commands you pick from a list instead of retyping, groups you can run one command across, the audit trail of what agents ran and what you decided, and your known host keys.
 
 Every screenshot above is the desktop build; each has a browser twin in [`docs/images/`](docs/images/). See [ROADMAP-V4.md](ROADMAP-V4.md) for what is built and what isn't.

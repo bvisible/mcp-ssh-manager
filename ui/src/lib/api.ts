@@ -239,7 +239,7 @@ export const servers = {
 
   async remove(name: string): Promise<void> {
     const response = await fetch(url('/api/servers', { name }), { method: 'DELETE' });
-    if (!response.ok) throw new Error(response.statusText);
+    if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? response.statusText);
   },
 };
 
@@ -296,6 +296,8 @@ export const migration = {
     inVault: number;
     envPath: string | null;
     hasVault: boolean;
+    /** Servers of the vault that a file declares too, with that file (null: the environment). */
+    declared?: Record<string, string | null>;
   }>('/api/migration'),
 
   /** Named servers only. A button that moves everything gets pressed by accident. */

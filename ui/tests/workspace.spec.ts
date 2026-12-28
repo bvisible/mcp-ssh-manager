@@ -106,7 +106,6 @@ test.describe('existing CLI users adopting the interface', () => {
     await page.getByRole('button', { name: 'Import it', exact: true }).click();
     await expect(page.getByText('legacy', { exact: true })).toBeVisible();
     expect(await fs.readFile(path.join(app.home, '.env'), 'utf8')).toBe(legacyConfig);
-    await page.getByRole('button', { name: 'Toggle edit mode' }).click();
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
     const form = page.getByRole('dialog', { name: 'Edit legacy' });
     await form.getByLabel('Port', { exact: true }).fill('2222');

@@ -11,6 +11,29 @@ import { resolveConfigOptions } from './config-paths.js';
 import { renamedFrom } from './server-aliases.js';
 
 /**
+ * The servers of the vault that a file or the environment declares too, by the name they have now,
+ * and where. Deleting one of these from the vault leaves it there: the engine still reaches it, with
+ * the settings of that place and without the approval the vault held.
+ *
+ * @param {ConfigLoader} loader - One that has loaded without the vault
+ * @param {Record<string, any>} held - The servers of the vault
+ * @returns {Record<string, string|null>} The file, or null for the environment
+ */
+export function declaredOutsideVault(loader, held) {
+  const { tomlPath } = resolveConfigOptions();
+  /** @type {Record<string, string|null>} */
+  const declared = {};
+  for (const [name, config] of loader.servers) {
+    const renamed = renamedFrom(name, held);
+    const today = renamed.length ? renamed[0] : name;
+    if (renamed.length > 1 || !Object.hasOwn(held, today)) continue;
+    const inEnvironment = process.env[`SSH_SERVER_${name.toUpperCase()}_HOST`] !== undefined;
+    declared[today] = inEnvironment ? null : config.source === 'toml' ? tomlPath : loader.envPath;
+  }
+  return declared;
+}
+
+/**
  * A resolved SSH server configuration, as produced by this loader and consumed
  * by every handler. **Field names are camelCase, always** — the `.env` keys
  * (`SUDO_PASSWORD`) and TOML keys (`sudo_password`) are source syntax and are
