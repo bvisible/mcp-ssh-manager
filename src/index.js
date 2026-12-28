@@ -24,6 +24,7 @@ import {
 } from './deploy-helper.js';
 import {
   resolveServerName,
+  renamedFrom,
   addAlias,
   removeAlias,
   listAliases
@@ -3593,6 +3594,14 @@ registerToolConditional(
   }
 );
 
+// The vault keeps the names a server had, and they come before any alias.
+function refuseFormerName(alias, servers) {
+  const [renamed] = renamedFrom(alias.toLowerCase(), servers);
+  if (renamed && !Object.hasOwn(servers, alias.toLowerCase())) {
+    throw new Error(`"${alias}" is a former name of "${renamed}" and keeps leading to it`);
+  }
+}
+
 // Manage server aliases
 registerToolConditional(
   'ssh_alias',
@@ -3619,6 +3628,7 @@ registerToolConditional(
           throw new Error(`Server "${server}" not found`);
         }
 
+        refuseFormerName(alias, servers);
         addAlias(alias, resolvedName);
         return {
           content: [
@@ -3635,6 +3645,8 @@ registerToolConditional(
           throw new Error('Alias is required for remove action');
         }
 
+        // Aliases can be put in order while the vault cannot be read.
+        refuseFormerName(alias, await loadServerConfig().catch(() => ({})));
         removeAlias(alias);
         return {
           content: [
@@ -3647,8 +3659,10 @@ registerToolConditional(
       }
 
       case 'list': {
-        const aliases = listAliases();
         const servers = await loadServerConfig();
+        const formerNames = Object.entries(servers).flatMap(([target, { formerNames: names = [] }]) =>
+          names.filter(name => !Object.hasOwn(servers, name)).map(alias => ({ alias, target })));
+        const aliases = [...listAliases().filter(({ alias }) => !formerNames.some(former => former.alias === alias)), ...formerNames];
 
         const aliasInfo = aliases.map(({ alias, target }) => {
           const server = servers[target];

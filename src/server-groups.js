@@ -263,6 +263,17 @@ export class ServerGroups {
     };
   }
 
+  /** Members are names: follow a server that was renamed. Nothing is written when no group had it. */
+  renameServer(from, to) {
+    let changed = false;
+    for (const group of Object.values(this.groups)) {
+      if (group.dynamic || !group.servers?.some(server => String(server).toLowerCase() === from)) continue;
+      group.servers = [...new Set(group.servers.map(server => (String(server).toLowerCase() === from ? to : server)))];
+      changed = true;
+    }
+    if (changed) this.saveGroups();
+  }
+
   /**
    * Resolve a group for mutation, rejecting the ones that are not editable.
    * `verb` only shapes the error message ("Cannot update dynamic group ...").
@@ -591,5 +602,6 @@ export const updateGroup = (name, updates) => currentGroups().updateGroup(name, 
 export const deleteGroup = (name) => currentGroups().deleteGroup(name);
 export const addServersToGroup = (name, servers) => currentGroups().addServers(name, servers);
 export const removeServersFromGroup = (name, servers) => currentGroups().removeServers(name, servers);
+export const renameInGroups = (from, to) => currentGroups().renameServer(from, to);
 export const listGroups = () => currentGroups().listGroups();
 export const executeOnGroup = (name, executor, options) => currentGroups().executeOnGroup(name, executor, options);

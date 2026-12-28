@@ -474,5 +474,8 @@
   "engine on {{v0}}": "moteur de {{v0}}",
   "This request is too long to be shown here in full. Read it in that engine’s window before approving it.": "Cette demande est trop longue pour être affichée ici en entier. Lisez-la dans la fenêtre de ce moteur avant de l’approuver.",
   "That request was no longer waiting: it expired, or was answered elsewhere. Your decision was not used.": "Cette demande n’attendait plus : elle a expiré, ou elle a reçu une réponse ailleurs. Votre décision n’a pas été prise en compte.",
-  "Your decision may not have arrived. If the request is still in the list, decide again.": "Votre décision n’est peut-être pas arrivée. Si la demande figure toujours dans la liste, décidez à nouveau."
+  "Your decision may not have arrived. If the request is still in the list, decide again.": "Votre décision n’est peut-être pas arrivée. Si la demande figure toujours dans la liste, décidez à nouveau.",
+  "{{v0}} still leads to this server, for the agents that use that name. Groups, jump servers and saved commands follow the new name.": "{{v0}} mène toujours à ce serveur, pour les agents qui utilisent ce nom. Les groupes, les serveurs de rebond et les commandes enregistrées suivent le nouveau nom.",
+  "An engine older than this application does not know the old name: update it first.": "Un moteur plus ancien que cette application ne connaît pas l’ancien nom : mettez-le à jour d’abord.",
+  "Its former names still lead here: {{v0}}": "Ses anciens noms mènent encore ici : {{v0}}"
 }

@@ -474,5 +474,8 @@
   "engine on {{v0}}": "{{v0}}のエンジン",
   "This request is too long to be shown here in full. Read it in that engine’s window before approving it.": "このリクエストは長すぎて、ここでは全文を表示できません。承認する前に、そのエンジンのウィンドウで全文を確認してください。",
   "That request was no longer waiting: it expired, or was answered elsewhere. Your decision was not used.": "そのリクエストはすでに承認待ちではありませんでした。期限切れになったか、別の場所で応答済みです。あなたの決定は反映されませんでした。",
-  "Your decision may not have arrived. If the request is still in the list, decide again.": "決定が届いていない可能性があります。リクエストがまだ一覧にある場合は、もう一度決定してください。"
+  "Your decision may not have arrived. If the request is still in the list, decide again.": "決定が届いていない可能性があります。リクエストがまだ一覧にある場合は、もう一度決定してください。",
+  "{{v0}} still leads to this server, for the agents that use that name. Groups, jump servers and saved commands follow the new name.": "{{v0}} は、その名前を使うエージェントのために、引き続きこのサーバーに接続します。グループ、踏み台サーバー、保存済みコマンドは新しい名前に自動的に切り替わります。",
+  "An engine older than this application does not know the old name: update it first.": "このアプリケーションより古いエンジンは旧名を認識しません。先にエンジンを更新してください。",
+  "Its former names still lead here: {{v0}}": "以前の名前も引き続きここに接続されます：{{v0}}"
 }

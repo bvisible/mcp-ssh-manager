@@ -326,6 +326,8 @@ outcome of each one that ran, and the reason for each one that was refused.
   every other tool records `success`, with `error` when it failed.
 - Tools that only read or edit local state (`ssh_list_servers`, aliases, tunnel
   lists, `ssh_history`…) leave no line: nothing reached a server.
+- Renaming a server in the interface leaves one, `server_rename`, with both names.
+  Earlier lines keep the name they were written with.
 - A value whose key looks like a secret (`password`, `dbPassword`, `passphrase`,
   `sudoPassword`, `token`, `secret`, `apiKey`, `credential`, `privateKey`…) is
   replaced by `***` before it is written, and in the approval request too.

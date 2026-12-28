@@ -263,6 +263,7 @@ async function startControlPlane() {
       open: showRemoteWindow,
       requests: () => remoteEngine.requests(),
       decide: (id, decision) => remoteEngine.decide(id, decision),
+      renameServer: (from, to) => remoteEngine.renameServer(from, to),
       subscribe: listener => remoteEngine.subscribe(listener),
     },
     // Packaged, `dist/ui` sits next to the engine rather than in the source

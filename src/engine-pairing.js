@@ -262,10 +262,10 @@ export class PairingFile {
     writeUserState(ENGINE_FILE, `${JSON.stringify({ version: 1, ...record, privateKey: this.seal(privateKey) }, null, 2)}\n`);
   }
 
-  /** @param {boolean} follow */
-  setFollow(follow) {
+  /** @param {{follow?: boolean, server?: string}} changes */
+  update(changes) {
     const record = this.read();
-    if (record && record.follow !== follow) writeUserState(ENGINE_FILE, `${JSON.stringify({ ...record, follow }, null, 2)}\n`);
+    if (record) writeUserState(ENGINE_FILE, `${JSON.stringify({ ...record, ...changes }, null, 2)}\n`);
   }
 
   clear() {

@@ -366,12 +366,26 @@ export class RemoteEngine {
     return this.snapshot();
   }
 
+  /**
+   * The SSH server an engine is reached through has another name. A connection goes on as it is.
+   * @param {string} from
+   * @param {string} to
+   */
+  renameServer(from, to) {
+    if (this.record?.server === from) {
+      this.record = { ...this.record, server: to };
+      this.pairing?.update({ server: to });
+    }
+    if (this.session?.server === from) this.session.server = to;
+    if (this.state.server === from) this.#set({ ...this.state, server: to });
+  }
+
   /** @param {boolean} follow */
   #keepFollowing(follow) {
     if (!this.record || this.follow === follow) return;
     this.record = { ...this.record, follow };
     // Which engine to follow at the next start is no reason to fail now.
-    try { this.pairing?.setFollow(follow); } catch (error) {
+    try { this.pairing?.update({ follow }); } catch (error) {
       logger.warn('The choice to follow the remote engine could not be written', { error: error.message });
     }
   }

@@ -474,5 +474,8 @@
   "engine on {{v0}}": "{{v0}} 上的引擎",
   "This request is too long to be shown here in full. Read it in that engine’s window before approving it.": "该请求过长，无法在此完整显示。请在该引擎的窗口中阅读后再批准。",
   "That request was no longer waiting: it expired, or was answered elsewhere. Your decision was not used.": "该请求已不再等待审批：可能已过期，或已在别处处理。您的决定未被采用。",
-  "Your decision may not have arrived. If the request is still in the list, decide again.": "您的决定可能未能送达。如果该请求仍在列表中，请再次做出决定。"
+  "Your decision may not have arrived. If the request is still in the list, decide again.": "您的决定可能未能送达。如果该请求仍在列表中，请再次做出决定。",
+  "{{v0}} still leads to this server, for the agents that use that name. Groups, jump servers and saved commands follow the new name.": "{{v0}} 仍会指向此服务器，供使用该名称的代理使用。分组、跳板服务器和已保存命令会自动跟随新名称。",
+  "An engine older than this application does not know the old name: update it first.": "比此应用更旧的引擎不认识旧名称：请先更新它。",
+  "Its former names still lead here: {{v0}}": "其旧名称仍会指向此处：{{v0}}"
 }

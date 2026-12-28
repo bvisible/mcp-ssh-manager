@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A server can be renamed** (#257), in its *Edit* form. Its credentials, security mode, approval, audit log and trusted host key
+  stay as they are. Groups, jump servers, saved commands, aliases and the engine you follow on another machine take the new name.
+- **The old name keeps leading to the server**, for the agents that use it. A server is also found by a part of its name, so an old
+  name could otherwise reach another machine: with `web` renamed and `web_backup` next to it, `web` would have been `web_backup`.
+  A `.env` or a TOML file that still declares the server under its old name speaks about the renamed one: it does not come back
+  without the approval you set. `ssh_alias` lists the former names.
+- The rename is written in the audit log of the server, as `server_rename`. Earlier lines keep the name they were written with.
+
+**Update the engine your agents run before you rename a server.** One from before this version does not know the old name, and reads
+it from a `.env` that still has it.
+
 ## [4.7.0] - 2026-12-27
 
 ### Added

@@ -491,9 +491,45 @@ export class SecretStore {
         if (value === undefined || value === null) continue;
         stored[field] = value;
       }
+      // Written by a rename and by nothing else: an edit or an import that knows
+      // nothing of it must not lose it.
+      delete stored.formerNames;
+      const { formerNames } = Object.hasOwn(data.servers, name.toLowerCase()) ? data.servers[name.toLowerCase()] : {};
+      if (formerNames) stored.formerNames = formerNames;
       Object.defineProperty(data.servers, name.toLowerCase(), { value: mapSecrets(stored,
         value => encryptValue(value, /** @type {Buffer} */ (this.key))), enumerable: true, configurable: true, writable: true });
       this.write(data);
+    });
+  }
+
+  /**
+   * Give a server another name. Everything it holds stays as it is, secrets included: they are not
+   * bound to the name, so nothing is decrypted.
+   *
+   * The entry keeps the names it had. They still lead to it (`resolveServerName`), and a .env or a
+   * TOML file that declares the server under one of them still speaks about this one (`ConfigLoader`).
+   *
+   * @param {string} from
+   * @param {string} to
+   */
+  renameServer(from, to) {
+    const [old, name] = [from.toLowerCase(), to.toLowerCase()];
+    this.#withWriteLock(() => {
+      const data = this.read();
+      if (!Object.hasOwn(data.servers, old)) {
+        throw Object.assign(new Error(`No server named ${old} in the vault`), { code: 'NO_SUCH_SERVER' });
+      }
+      if (Object.hasOwn(data.servers, name)) {
+        throw Object.assign(new Error(`A server named ${name} already exists`), { code: 'NAME_TAKEN' });
+      }
+      const servers = Object.entries(data.servers).map(([key, server]) => {
+        if (key === old) {
+          const formerNames = [...(server.formerNames ?? []), old].filter(former => former !== name);
+          return [name, { ...server, formerNames }];
+        }
+        return [key, String(server.proxyJump ?? '').toLowerCase() === old ? { ...server, proxyJump: name } : server];
+      });
+      this.write({ ...data, servers: Object.fromEntries(servers) });
     });
   }
 

@@ -8,6 +8,7 @@ import { logger } from './logger.js';
 import { VALID_MODES } from './policy.js';
 import { SecretStore, defaultVaultPath } from './secret-store.js';
 import { resolveConfigOptions } from './config-paths.js';
+import { renamedFrom } from './server-aliases.js';
 
 /**
  * A resolved SSH server configuration, as produced by this loader and consumed
@@ -45,6 +46,7 @@ import { resolveConfigOptions } from './config-paths.js';
  * @property {string[]} [allowPatterns] Regex sources allowed in `restricted` mode.
  * @property {string[]} [denyPatterns] Regex sources always refused.
  * @property {string} [auditLog] Path to a per-server audit log.
+ * @property {string[]} [formerNames] Names it had before it was renamed in the vault.
  * @property {'env'|'toml'} [source] Which configuration source won for this server.
  */
 
@@ -104,6 +106,8 @@ export class ConfigLoader {
     this.configSource = null;
     /** @type {string|null} The .env actually read, once one has been. */
     this.envPath = null;
+    /** @type {Record<string, any>} What the vault holds, for the names the files still use. */
+    this.vaultServers = {};
   }
 
   /**
@@ -126,6 +130,18 @@ export class ConfigLoader {
     this.servers.clear();
     this.envPath = null;
     this.configSource = null;
+
+    // Read first, because it says which servers were renamed since the files were
+    // written; merged further down, at its place in the order.
+    const vaultPath = options.vaultPath === null ? null : options.vaultPath || defaultVaultPath();
+    const store = new SecretStore(vaultPath || defaultVaultPath());
+    const hasVault = Boolean(vaultPath && store.exists());
+    this.vaultServers = {};
+    /** @type {any} */
+    let vaultError = null;
+    if (hasVault) {
+      try { this.vaultServers = store.getAllDecrypted(); } catch (error) { vaultError = error; }
+    }
 
     // Load in reverse priority order (lowest to highest)
     let loadedFromToml = false;
@@ -162,11 +178,10 @@ export class ConfigLoader {
     // things from the environment for one run must still win over both.
     // Absent vault → this is a no-op, and behaviour is exactly as before.
     let loadedFromVault = false;
-    const vaultPath = options.vaultPath === null ? null : options.vaultPath || defaultVaultPath();
-    const store = new SecretStore(vaultPath || defaultVaultPath());
-    if (vaultPath && store.exists()) {
+    if (hasVault) {
       try {
-        const vaultServers = store.getAllDecrypted();
+        if (vaultError) throw vaultError;
+        const { vaultServers } = this;
         for (const [name, config] of Object.entries(vaultServers)) {
           const existing = this.servers.get(name);
           this.servers.set(name, { ...(existing || {}), ...config, name });
@@ -237,6 +252,22 @@ export class ConfigLoader {
   }
 
   /**
+   * The server an entry of a file is about: one renamed since is still declared there under its
+   * old name. Left as a server of its own, that entry would come back without the approval and the
+   * mode the vault holds.
+   *
+   * @param {string} declared - The name in the file, lowercase
+   * @param {(name: string) => boolean} declares - Whether the same file declares that name
+   * @returns {string|null} Null when the entry is to be skipped: the file has the new name too, or
+   *   two servers had the old one
+   */
+  #serverDeclaredAs(declared, declares) {
+    const renamed = renamedFrom(declared, this.vaultServers);
+    if (renamed.length === 0) return declared;
+    return renamed.length === 1 && !declares(renamed[0]) ? renamed[0] : null;
+  }
+
+  /**
    * Load configuration from TOML file
    */
   async loadTomlConfig(tomlPath) {
@@ -244,8 +275,10 @@ export class ConfigLoader {
     const config = TOML.parse(content);
 
     if (config.ssh_servers) {
+      const declared = new Set(Object.keys(config.ssh_servers).map(name => name.toLowerCase()));
       for (const [name, serverConfig] of Object.entries(config.ssh_servers)) {
-        const normalizedName = name.toLowerCase();
+        const normalizedName = this.#serverDeclaredAs(name.toLowerCase(), other => declared.has(other));
+        if (!normalizedName) continue;
         // allow_patterns / deny_patterns may be either a TOML array of strings
         // or a single `;`-separated string. Normalize to a string[] of regex
         // sources — compilation happens in policy.js.
@@ -327,7 +360,9 @@ export class ConfigLoader {
     for (const [key, value] of Object.entries(env)) {
       const match = key.match(serverPattern);
       if (match) {
-        const serverName = match[1].toLowerCase();
+        const serverName = this.#serverDeclaredAs(match[1].toLowerCase(),
+          other => env[`SSH_SERVER_${other.toUpperCase()}_HOST`] !== undefined);
+        if (!serverName) continue;
 
         // Skip if already processed from a higher priority source
         if (processedServers.has(serverName)) continue;

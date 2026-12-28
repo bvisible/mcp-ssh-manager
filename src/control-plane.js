@@ -48,9 +48,11 @@ import { VALID_MODES } from './policy.js';
 import { connectServer } from './ssh-connection.js';
 import { buildComprehensiveHealthCheckCommand, parseComprehensiveHealthCheck, createAlertConfig, checkAlertThresholds } from './health-monitor.js';
 import { listKnownHosts, removeHostKey } from './ssh-key-manager.js';
-import { listSavedCommands, commandsForServer, saveCommand, deleteCommand as deleteSavedCommand, suggestedCommands } from './saved-commands.js';
+import { listSavedCommands, commandsForServer, renameInCommands, saveCommand, deleteCommand as deleteSavedCommand, suggestedCommands } from './saved-commands.js';
 import { READERS, WELL_KNOWN, importFile, readTransmit, plan } from './server-import.js';
-import { listGroups, getGroup, createGroup, updateGroup, deleteGroup, executeOnGroup, setServerConfigProvider } from './server-groups.js';
+import { listGroups, getGroup, createGroup, updateGroup, deleteGroup, executeOnGroup, renameInGroups, setServerConfigProvider } from './server-groups.js';
+import { currentServerName, renamedFrom, renameInAliases } from './server-aliases.js';
+import { auditLog } from './audit.js';
 import { readPublishedTunnels } from './tunnel-manager.js';
 import { desktopStatus, installDesktop, openDesktop, desktopRunning, engineVersion, RELEASES_PAGE } from './desktop-install.js';
 import { agentContext, agentsStatus, useEngine } from './agent-clients.js';
@@ -309,6 +311,7 @@ const HANDOVER_MS = 4000;
  * @property {() => void} open - Shows that engine's own window
  * @property {() => import('./remote-engine.js').RemoteRequest[]} [requests] - What waits for a decision there
  * @property {(id: string, decision: 'allow'|'deny') => Promise<unknown>} decide - Answers one of them
+ * @property {(from: string, to: string) => void} [renameServer] - The SSH server it is reached through was renamed
  * @property {(listener: (snapshot: import('./remote-engine.js').RemoteEngineSnapshot) => void) => (() => void)} subscribe
  */
 
@@ -872,7 +875,7 @@ export class ControlPlane {
     if (req.method === 'GET' && url.pathname === '/api/commands') {
       const server = url.searchParams.get('server');
       return this.#json(res, 200, {
-        commands: server ? commandsForServer(server) : listSavedCommands(),
+        commands: server ? commandsForServer(this.#nameToday(server)) : listSavedCommands(),
         suggestions: listSavedCommands().length === 0 ? suggestedCommands() : [],
       });
     }
@@ -1247,8 +1250,9 @@ export class ControlPlane {
           return this.#json(res, 400, { error: 'Give either a source or a file' });
         }
 
-        const existing = [...Object.keys(this.store.exists() ? this.store.read().servers : {})];
-        const { fresh, conflicts } = plan(servers, existing);
+        const held = this.store.exists() ? this.store.read().servers : {};
+        const { fresh, conflicts } = plan(
+          servers.map(server => ({ ...server, name: currentServerName(server.name, held) ?? server.name })), Object.keys(held));
         return this.#json(res, 200, { source, fresh, conflicts, warnings });
       } catch (error) {
         return this.#json(res, 400, { error: error.message });
@@ -1609,10 +1613,10 @@ export class ControlPlane {
       // alone hold, so a server present in both is not counted as pending.
       const loaded = await loader.load({ vaultPath: null });
       const fromFiles = loaded instanceof Map ? Object.fromEntries(loaded) : loaded;
-      const inVault = new Set(this.store.exists() ? this.store.listServers() : []);
+      const held = this.store.exists() ? this.store.read().servers : {};
 
       const pending = Object.entries(fromFiles)
-        .filter(([name]) => !inVault.has(name))
+        .filter(([name]) => !Object.hasOwn(held, name) && renamedFrom(name, held).length === 0)
         .map(([name, config]) => ({
           name,
           host: config.host,
@@ -1624,7 +1628,7 @@ export class ControlPlane {
 
       return this.#json(res, 200, {
         pending,
-        inVault: inVault.size,
+        inVault: Object.keys(held).length,
         envPath: loader.envPath ?? null,
         // A vault with no recovery file is a vault that does not survive this
         // machine, and that is exactly what the operator should know before
@@ -1653,8 +1657,9 @@ export class ControlPlane {
         const fromFiles = loaded instanceof Map ? Object.fromEntries(loaded) : loaded;
 
         const imported = [];
+        const held = this.store.read().servers;
         for (const name of wanted) {
-          if (!fromFiles[name]) continue;
+          if (!fromFiles[name] || renamedFrom(name, held).length > 0) continue;
           this.store.setServer(name, fromFiles[name]);
           imported.push(name);
         }
@@ -1676,12 +1681,15 @@ export class ControlPlane {
    * the port does not silently wipe the password — the form cannot show it, so
    * it must not require re-typing it either.
    *
+   * `renamedFrom` names the server being edited when `name` is a new one for it.
+   *
    * @param {import('http').IncomingMessage} req - Request
    * @param {import('http').ServerResponse} res - Response
    */
   #saveServer(req, res) {
-    this.#readJsonBody(req, res, payload => {
+    this.#readJsonBody(req, res, ({ renamedFrom: before, ...payload }) => {
       const name = String(payload.name || '').trim().toLowerCase();
+      const edited = String(before || name).trim().toLowerCase();
       if (!name || !/^[a-z0-9_]+$/.test(name)) {
         return this.#json(res, 400, { error: 'Name must use letters, digits and underscores only' });
       }
@@ -1696,9 +1704,14 @@ export class ControlPlane {
       try {
         // The UI shows only some fields. Omitting proxy, platform, audit or
         // policy settings while changing a port must leave them intact.
-        const existing = this.store.getAllDecrypted()[name] || {};
-        const config = mergeServerPatch(existing, payload);
-        this.store.setServer(name, config);
+        const servers = this.store.getAllDecrypted();
+        if (edited !== name) {
+          if (!Object.hasOwn(servers, edited)) return this.#json(res, 404, { error: 'No such server in the vault', code: 'NO_SUCH_SERVER' });
+          if (Object.hasOwn(servers, name)) return this.#json(res, 409, { error: `A server named ${name} already exists`, code: 'NAME_TAKEN' });
+        }
+        const config = mergeServerPatch(servers[edited] || {}, payload);
+        this.store.setServer(edited, config);
+        if (edited !== name) this.#renameServer(edited, name, config);
       } catch (error) {
         return this.#json(res, 500, { error: error.message });
       }
@@ -1706,6 +1719,31 @@ export class ControlPlane {
       this.#broadcast({ type: 'servers' });
       return this.#json(res, 200, { ok: true, name });
     });
+  }
+
+  /** A page may have been opened before a rename. @param {string} name @returns {string} */
+  #nameToday(name) {
+    try { return currentServerName(name, this.store.read().servers) ?? name; } catch { return name; }
+  }
+
+  /**
+   * Rename in the vault, then wherever the name is shown or listed. The vault is what counts: it
+   * keeps the old name, so a list that could not be written still leads to the right server.
+   *
+   * @param {string} from
+   * @param {string} to
+   * @param {Record<string, any>} config - The server, for its audit log
+   */
+  #renameServer(from, to, config) {
+    this.store.renameServer(from, to);
+    auditLog({ ...config, name: to }, 'server_rename', { from, to }, { allowed: true });
+    logger.info('Server renamed from the control plane', { from, to });
+    for (const follow of [renameInAliases, renameInGroups, renameInCommands,
+      (/** @type {string} */ old, /** @type {string} */ name) => this.remoteEngine?.renameServer?.(old, name)]) {
+      try { follow(from, to); } catch (error) {
+        logger.warn('A list still has the old name of a renamed server', { from, to, error: error.message });
+      }
+    }
   }
 
   /**
@@ -1876,7 +1914,7 @@ export class ControlPlane {
       const rows = payload.rows || 24;
       if (payload.local) return this.#openLocalTerminal(res, cols, rows, payload.cwd);
 
-      const name = String(payload.server || '').toLowerCase();
+      const asked = String(payload.server || '').toLowerCase();
       /** @type {Record<string, any>} */
       let servers = {};
       try {
@@ -1884,7 +1922,8 @@ export class ControlPlane {
       } catch (error) {
         return this.#json(res, 500, { error: `Cannot read the vault: ${error.message}` });
       }
-      if (!servers[name]) return this.#json(res, 404, { error: 'No such server in the vault' });
+      const name = currentServerName(asked, servers);
+      if (!name) return this.#json(res, 404, { error: 'No such server in the vault' });
 
       const id = crypto.randomUUID();
       let ssh;
@@ -2251,7 +2290,7 @@ export class ControlPlane {
    */
   #execute(req, res) {
     this.#readJsonBody(req, res, async payload => {
-      const name = String(payload.server || '').toLowerCase();
+      const asked = String(payload.server || '').toLowerCase();
       const command = String(payload.command || '');
       if (!command.trim()) return this.#json(res, 400, { error: 'A command is required' });
 
@@ -2262,7 +2301,8 @@ export class ControlPlane {
       } catch (error) {
         return this.#json(res, 500, { error: `Cannot read the vault: ${error.message}` });
       }
-      if (!servers[name]) return this.#json(res, 404, { error: 'No such server in the vault' });
+      const name = currentServerName(asked, servers);
+      if (!name) return this.#json(res, 404, { error: 'No such server in the vault' });
 
       let ssh;
       try {
@@ -2299,9 +2339,10 @@ export class ControlPlane {
 
     /** @type {Record<string, any>} */
     const servers = this.store.getAllDecrypted();
-    if (!servers[name]) throw Object.assign(new Error('No such server in the vault'), { status: 404 });
+    const current = currentServerName(name, servers);
+    if (!current) throw Object.assign(new Error('No such server in the vault'), { status: 404 });
 
-    const ssh = await connectServer(name, servers, { readyTimeout: 15000, actor: 'human' });
+    const ssh = await connectServer(current, servers, { readyTimeout: 15000, actor: 'human' });
     let sftp;
     try { sftp = await ssh.getSFTP(); } catch (error) { ssh.dispose(); throw error; }
     const entry = { ssh, sftp, revision, timer: setTimeout(() => this.#releaseSftp(name), SFTP_IDLE_MS) };

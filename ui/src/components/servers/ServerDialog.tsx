@@ -28,6 +28,7 @@ export function ServerDialog({ server, prefill, onClose, onSaved }: {
   const usesAgentKey = Boolean(draft.agentPublicKeyPath?.trim());
   const hasOtherCredential = Boolean(draft.password || draft.privateKey?.trim() || draft.forwardAgent);
   const willDropSaved = usesAgentKey && Boolean(draft.hasPassword || server?.privateKey?.trim());
+  const renaming = Boolean(server && draft.name && draft.name !== server.name);
   const [agentSocket, setAgentSocket] = useState<boolean | null>(null);
   useEffect(() => {
     if (!usesAgentKey || agentSocket !== null) return;
@@ -36,7 +37,7 @@ export function ServerDialog({ server, prefill, onClose, onSaved }: {
 
   const save = async () => {
     setSaving(true); setError(null);
-    try { await api.save(draft); onSaved(); }
+    try { await api.save(draft, server?.name); onSaved(); }
     catch (cause) { setError((cause as Error).message); }
     finally { setSaving(false); }
   };
@@ -50,10 +51,15 @@ export function ServerDialog({ server, prefill, onClose, onSaved }: {
         </DialogHeader>
         <form className="grid gap-4" onSubmit={event => { event.preventDefault(); void save(); }}>
           <div className="grid grid-cols-2 gap-3">
-            <Field label={tr("Name")}><Input required value={draft.name} disabled={Boolean(server)} placeholder="production"
+            <Field label={tr("Name")} hint={!renaming && server?.formerNames?.length
+              ? tr("Its former names still lead here: {{v0}}", { v0: server.formerNames.join(', ') }) : undefined}><Input required value={draft.name} placeholder="production"
               onChange={e => set('name', e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))} /></Field>
             <Field label={tr("Group")}><Input value={draft.category ?? ''} placeholder={tr("optional")} onChange={e => set('category', e.target.value)} /></Field>
           </div>
+          {renaming && <div role="status" className="grid gap-1 text-xs text-muted-foreground">
+            <p>{tr("{{v0}} still leads to this server, for the agents that use that name. Groups, jump servers and saved commands follow the new name.", { v0: server!.name })}</p>
+            <p>{tr("An engine older than this application does not know the old name: update it first.")}</p>
+          </div>}
           <div className="grid grid-cols-[1fr_6rem] gap-3">
             <Field label={tr("Host")}><Input required value={draft.host} placeholder="example.com" onChange={e => set('host', e.target.value)} /></Field>
             <Field label={tr("Port")}><Input required type="number" min={1} max={65535} value={draft.port || ''} onChange={e => set('port', Number(e.target.value))} /></Field>

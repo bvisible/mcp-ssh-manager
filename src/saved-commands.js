@@ -138,6 +138,18 @@ export function deleteCommand(id) {
 }
 
 /**
+ * Keep the commands of a server that was renamed.
+ *
+ * @param {string} from
+ * @param {string} to
+ */
+export function renameInCommands(from, to) {
+  const commands = listSavedCommands();
+  if (!commands.some(command => command.serverNames.includes(from))) return;
+  write(commands.map(command => ({ ...command, serverNames: command.serverNames.map(name => (name === from ? to : name)) })));
+}
+
+/**
  * The commands offered for one server: the global ones plus those that name it.
  *
  * @param {string} serverName - The server in question

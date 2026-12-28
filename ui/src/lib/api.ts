@@ -92,6 +92,8 @@ export interface ServerConfig {
   allowPatterns?: string[];
   denyPatterns?: string[];
   auditLog?: string;
+  /** Names it had before it was renamed; they still lead to it. */
+  formerNames?: string[];
 }
 
 export interface RemoteFileInfo {
@@ -129,6 +131,7 @@ interface VaultServer {
   allowPatterns?: string[];
   denyPatterns?: string[];
   auditLog?: string;
+  formerNames?: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -164,6 +167,7 @@ function toServerConfig(server: VaultServer): ServerConfig {
     allowPatterns: server.allowPatterns,
     denyPatterns: server.denyPatterns,
     auditLog: server.auditLog,
+    formerNames: server.formerNames,
   };
 }
 
@@ -200,10 +204,12 @@ export const servers = {
     return data.servers.map(toServerConfig);
   },
 
-  async save(config: ServerConfig): Promise<void> {
+  /** `current` is the name the server has now, when it is being edited: `config.name` may be a new one. */
+  async save(config: ServerConfig, current?: string): Promise<void> {
     const agentKey = config.agentPublicKeyPath?.trim();
     await post('/api/servers', {
       name: config.name,
+      renamedFrom: current,
       host: config.host,
       port: config.port,
       user: config.username,

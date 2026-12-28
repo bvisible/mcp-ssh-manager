@@ -19,6 +19,7 @@ import { writeRecoveryFile, readRecoveryFile, describeRecoveryFile } from '../sr
 import { SecretStore, defaultVaultPath, SECRET_FIELDS } from '../src/secret-store.js';
 import { defaultSocketPath, isControlPlaneListening, VALID_APPROVAL_MODES } from '../src/approval.js';
 import { ConfigLoader } from '../src/config-loader.js';
+import { renamedFrom } from '../src/server-aliases.js';
 import { envFileChoice } from '../src/config-paths.js';
 import { GREEN, YELLOW, RED, DIM, RESET } from './style.js';
 
@@ -296,6 +297,15 @@ async function cmdImport(store, fromPath) {
   const servers = await loader.load(fromToml
     ? { tomlPath: fromPath, preferToml: true, vaultPath: null }
     : { envPath, vaultPath: null });
+
+  // The file may still declare, under its old name, a server renamed in the vault.
+  const held = store.read().servers;
+  for (const name of [...servers.keys()]) {
+    const renamed = renamedFrom(name, held);
+    if (renamed.length === 0) continue;
+    servers.delete(name);
+    console.log(`${DIM}${name} is skipped: it is ${renamed.join(' and ')} in the vault now.${RESET}`);
+  }
 
   if (servers.size === 0) {
     console.log(`${YELLOW}No servers found in the configuration.${RESET}`);

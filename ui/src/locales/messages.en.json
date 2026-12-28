@@ -474,5 +474,8 @@
   "engine on {{v0}}": "engine on {{v0}}",
   "This request is too long to be shown here in full. Read it in that engine’s window before approving it.": "This request is too long to be shown here in full. Read it in that engine’s window before approving it.",
   "That request was no longer waiting: it expired, or was answered elsewhere. Your decision was not used.": "That request was no longer waiting: it expired, or was answered elsewhere. Your decision was not used.",
-  "Your decision may not have arrived. If the request is still in the list, decide again.": "Your decision may not have arrived. If the request is still in the list, decide again."
+  "Your decision may not have arrived. If the request is still in the list, decide again.": "Your decision may not have arrived. If the request is still in the list, decide again.",
+  "{{v0}} still leads to this server, for the agents that use that name. Groups, jump servers and saved commands follow the new name.": "{{v0}} still leads to this server, for the agents that use that name. Groups, jump servers and saved commands follow the new name.",
+  "An engine older than this application does not know the old name: update it first.": "An engine older than this application does not know the old name: update it first.",
+  "Its former names still lead here: {{v0}}": "Its former names still lead here: {{v0}}"
 }
