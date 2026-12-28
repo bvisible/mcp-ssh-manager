@@ -31,6 +31,7 @@ test('a server is renamed in its form, and keeps its password, its approval and 
   await name.fill('Pilot');
   await expect(name).toHaveValue('pilot');
   await expect(form.getByRole('status')).toContainText('web still leads to this server');
+  await expect(form.getByRole('status')).toContainText('update the engine first');
   await form.getByLabel('Port', { exact: true }).fill('2222');
   await form.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(form).toBeHidden();

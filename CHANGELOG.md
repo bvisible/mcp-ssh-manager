@@ -17,8 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without the approval you set. `ssh_alias` lists the former names.
 - The rename is written in the audit log of the server, as `server_rename`. Earlier lines keep the name they were written with.
 
-**Update the engine your agents run before you rename a server.** One from before this version does not know the old name, and reads
-it from a `.env` that still has it.
+**Update the engine your agents run before you rename a server.** One from before this version does not know the old name: `web` can
+then reach `web_backup`, or the server as an old `.env` declares it, without its approval.
 
 ## [4.7.0] - 2026-12-27
 

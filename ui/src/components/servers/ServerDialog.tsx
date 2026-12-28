@@ -58,7 +58,7 @@ export function ServerDialog({ server, prefill, onClose, onSaved }: {
           </div>
           {renaming && <div role="status" className="grid gap-1 text-xs text-muted-foreground">
             <p>{tr("{{v0}} still leads to this server, for the agents that use that name. Groups, jump servers and saved commands follow the new name.", { v0: server!.name })}</p>
-            <p>{tr("An engine older than this application does not know the old name: update it first.")}</p>
+            <p>{tr("With an older engine, the old name can reach another server, or this one without its approval: update the engine first.")}</p>
           </div>}
           <div className="grid grid-cols-[1fr_6rem] gap-3">
             <Field label={tr("Host")}><Input required value={draft.host} placeholder="example.com" onChange={e => set('host', e.target.value)} /></Field>
