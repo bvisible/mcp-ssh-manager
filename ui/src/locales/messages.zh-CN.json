@@ -477,5 +477,8 @@
   "Your decision may not have arrived. If the request is still in the list, decide again.": "您的决定可能未能送达。如果该请求仍在列表中，请再次做出决定。",
   "{{v0}} still leads to this server, for the agents that use that name. Groups, jump servers and saved commands follow the new name.": "{{v0}} 仍会指向此服务器，供使用该名称的代理使用。分组、跳板服务器和已保存命令会自动跟随新名称。",
   "With an older engine, the old name can reach another server, or this one without its approval: update the engine first.": "使用较旧的引擎时，旧名称可能会指向另一台服务器，或在未经审批的情况下指向此服务器：请先更新引擎。",
-  "Its former names still lead here: {{v0}}": "其旧名称仍会指向此处：{{v0}}"
+  "Its former names still lead here: {{v0}}": "其旧名称仍会指向此处：{{v0}}",
+  "Read only refuses the tools and the common commands that change something. It is a guard rail, not a guarantee: a script or a program can still write. Use an account that cannot write when you need certainty.": "只读会拒绝那些会修改内容的工具和常用命令。它是一道防护，并不是保证，脚本或程序仍然可以写入。需要确定性时，请使用无写入权限的账户。",
+  "One regular expression per line. A command that matches one is refused.": "每行填写一个正则表达式。匹配其中任一规则的命令会被拒绝。",
+  "One regular expression per line. They are not applied in Unrestricted mode.": "每行填写一个正则表达式。在“不限制”模式下，这些规则不生效。"
 }

@@ -477,5 +477,8 @@
   "Your decision may not have arrived. If the request is still in the list, decide again.": "Your decision may not have arrived. If the request is still in the list, decide again.",
   "{{v0}} still leads to this server, for the agents that use that name. Groups, jump servers and saved commands follow the new name.": "{{v0}} still leads to this server, for the agents that use that name. Groups, jump servers and saved commands follow the new name.",
   "With an older engine, the old name can reach another server, or this one without its approval: update the engine first.": "With an older engine, the old name can reach another server, or this one without its approval: update the engine first.",
-  "Its former names still lead here: {{v0}}": "Its former names still lead here: {{v0}}"
+  "Its former names still lead here: {{v0}}": "Its former names still lead here: {{v0}}",
+  "Read only refuses the tools and the common commands that change something. It is a guard rail, not a guarantee: a script or a program can still write. Use an account that cannot write when you need certainty.": "Read only refuses the tools and the common commands that change something. It is a guard rail, not a guarantee: a script or a program can still write. Use an account that cannot write when you need certainty.",
+  "One regular expression per line. A command that matches one is refused.": "One regular expression per line. A command that matches one is refused.",
+  "One regular expression per line. They are not applied in Unrestricted mode.": "One regular expression per line. They are not applied in Unrestricted mode."
 }

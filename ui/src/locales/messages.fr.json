@@ -477,5 +477,8 @@
   "Your decision may not have arrived. If the request is still in the list, decide again.": "Votre décision n’est peut-être pas arrivée. Si la demande figure toujours dans la liste, décidez à nouveau.",
   "{{v0}} still leads to this server, for the agents that use that name. Groups, jump servers and saved commands follow the new name.": "{{v0}} mène toujours à ce serveur, pour les agents qui utilisent ce nom. Les groupes, les serveurs de rebond et les commandes enregistrées suivent le nouveau nom.",
   "With an older engine, the old name can reach another server, or this one without its approval: update the engine first.": "Avec un moteur plus ancien, l’ancien nom peut atteindre un autre serveur, ou ce serveur-ci sans son approbation : mettez d’abord le moteur à jour.",
-  "Its former names still lead here: {{v0}}": "Ses anciens noms mènent encore ici : {{v0}}"
+  "Its former names still lead here: {{v0}}": "Ses anciens noms mènent encore ici : {{v0}}",
+  "Read only refuses the tools and the common commands that change something. It is a guard rail, not a guarantee: a script or a program can still write. Use an account that cannot write when you need certainty.": "Lecture seule refuse les outils et les commandes courantes qui modifient quelque chose. C’est un garde-fou, pas une garantie. Un script ou un programme peut encore écrire. Utilisez un compte qui ne peut pas écrire si vous avez besoin de certitude.",
+  "One regular expression per line. A command that matches one is refused.": "Une expression régulière par ligne. Une commande qui correspond à l’une d’elles est refusée.",
+  "One regular expression per line. They are not applied in Unrestricted mode.": "Une expression régulière par ligne. Elles ne s’appliquent pas en mode Sans restriction."
 }

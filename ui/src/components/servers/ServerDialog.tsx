@@ -97,12 +97,18 @@ export function ServerDialog({ server, prefill, onClose, onSaved }: {
             <p className="text-xs leading-relaxed text-muted-foreground">{draft.approval && draft.approval !== 'never'
               ? tr("Requests needing approval wait for you. If the control plane is unavailable, they are refused.")
               : tr("Agents can work without this interface. Turn on approval when you want to review their requests.")}</p>
+            {draft.mode === 'readonly' && <p className="text-xs leading-relaxed text-muted-foreground">
+              {tr("Read only refuses the tools and the common commands that change something. It is a guard rail, not a guarantee: a script or a program can still write. Use an account that cannot write when you need certainty.")}</p>}
             {draft.mode === 'restricted' && <>
               <Patterns label={tr("Allowed command patterns")} value={draft.allowPatterns} onChange={value => set('allowPatterns', value)} />
               <p className="text-xs text-muted-foreground">{tr("One regular expression per line. With no allowed patterns, all commands are refused.")}</p>
             </>}
-            {(draft.mode !== 'unrestricted' || (draft.denyPatterns?.length ?? 0) > 0) &&
-              <Patterns label={tr("Denied command patterns")} value={draft.denyPatterns} onChange={value => set('denyPatterns', value)} />}
+            {((draft.mode ?? 'unrestricted') !== 'unrestricted' || (draft.denyPatterns?.length ?? 0) > 0) && <>
+              <Patterns label={tr("Denied command patterns")} value={draft.denyPatterns} onChange={value => set('denyPatterns', value)} />
+              <p className="text-xs text-muted-foreground">{(draft.mode ?? 'unrestricted') === 'unrestricted'
+                ? tr("One regular expression per line. They are not applied in Unrestricted mode.")
+                : tr("One regular expression per line. A command that matches one is refused.")}</p>
+            </>}
           </fieldset>
 
           <details className="rounded-lg border border-border">

@@ -163,6 +163,27 @@ try {
   ok('restricted applies its allowlist under a partial name, and allows what it lists');
   await engineHandle.close();
 
+  // ── the commands that write, and the denied patterns, in readonly ─────────────
+  engineHandle = await engineWith(['SSH_SERVER_PROD_MODE=readonly', 'SSH_SERVER_PROD_GROUP=fleet', 'SSH_SERVER_PROD_DENY_PATTERNS=^cat /etc/issue']);
+  for (const [tool, args] of [
+    ['ssh_execute', { server: 'prod', command: 'touch /tmp/marker-write' }],
+    ['ssh_execute', { server: 'prod', command: "trap 'touch /tmp/marker-write' EXIT" }],
+    ['ssh_execute_group', { group: 'fleet', command: 'touch /tmp/marker-write' }],
+    ['ssh_execute', { server: 'prod', command: 'cat /etc/issue' }],
+    ['ssh_execute_group', { group: 'fleet', command: 'cat /etc/issue' }]
+  ]) {
+    result = await engineHandle.call(tool, args);
+    assert.match(text(result), /mode: readonly/, `${tool} ${args.command}: ${text(result)}`);
+    // A group reports each server: one that refused is not a success.
+    if (tool === 'ssh_execute_group') assert.match(text(result), /prod: ❌ FAILED[\s\S]*Summary: 0\/1 successful \(1 failed\)/, text(result));
+  }
+  assert.ok(!reached('marker-write') && !reached('/etc/issue'), 'a refused command reached the server');
+  result = await engineHandle.call('ssh_execute', { server: 'prod', command: 'grep touch /etc/motd' });
+  assert.notEqual(result.isError, true, text(result));
+  assert.ok(reached('grep touch /etc/motd'));
+  ok('readonly refuses touch and a denied pattern, on a server and on a group, and still reads');
+  await engineHandle.close();
+
   // ── ambiguity ───────────────────────────────────────────────────────────
   engineHandle = await engineWith(['SSH_SERVER_PROD_MODE=readonly',
     'SSH_SERVER_PRODTWO_HOST=127.0.0.1', `SSH_SERVER_PRODTWO_PORT=${port}`,

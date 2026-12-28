@@ -23,7 +23,7 @@ attacks, layered between the MCP client and the SSH session.
 | Mode | What it does |
 |---|---|
 | `unrestricted` (default) | No filter. Identical to pre-v3.5.0 behavior. Zero overhead — `evaluatePolicy()` early-returns. |
-| `readonly` | Blocks mutating tools at the tool level (`ssh_upload`, `ssh_deploy`, `ssh_sync`, `ssh_execute_sudo`, `ssh_backup_create/restore/schedule`, `ssh_db_import/dump`, `ssh_key_manage` write actions, `ssh_alert_setup` set, `ssh_process_manager kill`). For `ssh_execute` / `ssh_execute_sudo` / `ssh_execute_group` / `ssh_session_send`, applies a built-in denylist (rm, mv, dd, mkfs, chmod, chown, sudo, systemctl restart/stop, docker rm/stop, pipe-to-sh, redirect outside `/tmp`, etc.). |
+| `readonly` | Blocks mutating tools at the tool level (`ssh_upload`, `ssh_deploy`, `ssh_sync`, `ssh_execute_sudo`, `ssh_backup_create/restore/schedule`, `ssh_db_import/dump`, `ssh_key_manage` write actions, `ssh_alert_setup` set, `ssh_process_manager kill`). For `ssh_execute` / `ssh_execute_sudo` / `ssh_execute_group` / `ssh_session_send`, refuses the common commands that write (see [below](#what-readonly-refuses-in-a-command)), pipe-to-sh, redirections outside `/tmp`, and any command that matches a `DENY_PATTERNS` regex. |
 | `restricted` | All readonly blocks plus: **every command on the line** must match at least one `ALLOW_PATTERNS` regex, and neither the line nor any command in it may match a `DENY_PATTERNS` regex. **DENY wins over ALLOW**. Command substitution and redirections that write a file are refused. With no `ALLOW_PATTERNS`, every command is refused (fail-closed). |
 
 ### How a command line is checked in `restricted` mode
@@ -66,8 +66,38 @@ relative name (`> out.txt`), `~/…`, `/tmp/../…`, a path that only starts lik
 (`/tmp/$USER.log`, `/tmp/*`) are refused; `$$`, the process number, is allowed.
 `2>&1`, `>&2`, `<` and `<<<` write nothing and run as before. Up to 4.4.13 only an
 absolute path outside `/tmp` was refused, as typed. A symbolic link already below
-`/tmp` is not resolved, and the commands that write a file without a redirection
-(`cp`, `touch`, `sed -i`, `install`, `ln`) were never in the list of `readonly`.
+`/tmp` is not resolved.
+
+### What `readonly` refuses in a command
+
+Up to 4.7.0 `readonly` refused a list of destructive commands (`rm`, `mv`, `dd`, `chmod`, `sudo`, `systemctl restart`,
+`docker rm`…) and let the others that write through: `touch`, `cp`, `mkdir`, `sed -i`, `crontab -r`, `git pull`.
+Since 4.8.0 it refuses them too, by name and by what they are asked to do:
+
+| Refused | Still allowed |
+|---|---|
+| `touch`, `cp`, `ln`, `mkdir`, `install`, `patch`, `setfacl`, an editor, `useradd`, `passwd`… | the same names as text: `grep install dpkg.log`, `ls -l /bin/cp` |
+| `sed -i`, `perl -pi`, `find -delete`, `sort -o f` | `sed -n`, `perl -ne`, `find -exec grep` |
+| `tar x`, `tar cf f`, `unzip`, `gzip f`, `rsync`, `scp` | `tar t`, `tar cf -`, `unzip -l`, `gzip -dc`, `rsync -n` |
+| `curl -o f`, `wget http://…` | `curl http://…`, `curl -o /dev/null`, `curl -o /tmp/f`, `wget -qO-` |
+| `crontab f`, `crontab -r`, `mount /dev/x /mnt`, `sysctl -w`, `iptables -A`, `ufw allow` | `crontab -l`, `mount`, `sysctl -a`, `iptables -L`, `ufw status` |
+| `git pull`, `git checkout`, `git commit`, `git push`, `git stash` | `git status`, `git log`, `git diff`, `git branch`, `git fetch` |
+| `docker run`, `docker pull`, `docker compose up`, `kubectl apply`, `helm upgrade` | `docker ps`, `docker logs`, `docker compose ps`, `kubectl get`, `helm list` |
+| package managers that install, update or remove; `systemctl`, `supervisorctl`, `pm2`, `nginx -s` that act | the same ones that list or show |
+| `mysql -e`, `psql -c`, `sqlite3` with a statement that writes; `redis-cli set` | the same with a `SELECT` or a `SHOW`; `redis-cli get` |
+
+The command that `docker exec`, `kubectl exec`, `ssh`, `chroot`, `strace` or `busybox` runs is judged as well, and so are those
+behind `env`, `xargs`, `find -exec`, `sh -c`, `eval` and `trap`. A name in capitals counts (`RM`), since macOS runs it. On a
+`windows` server the PowerShell commands whose verb changes something (`Remove-Item`, `Set-Content`, `Restart-Service`…)
+and those of `cmd.exe` (`del`, `copy`, `taskkill`…) are refused. Apart from redirections, `sort -o`, `curl -o`, `wget -O` and
+`openssl -out`, a command that writes under `/tmp` is refused like any other.
+
+**It is still a guard rail.** It cannot know what a script (`./deploy.sh`, `make`, `npm run build`), an interpreter
+(`python3 -c`, `awk`, `node`), a statement sent on standard input (`mysql < f.sql`) or a program it has no entry for will do.
+The barrier is an account that cannot write; `restricted`, which runs only what you listed, comes next.
+
+`DENY_PATTERNS` are applied in `readonly` too since 4.8.0, on top of this list. Before, only `restricted` read them, although
+the form of a server offered them in both modes. `unrestricted` still reads none.
 
 ### What the shell does to a command before it runs it
 
@@ -171,8 +201,7 @@ end of a line, a backtick, a script block, `$(…)`, `@(…)`, `--%`, a here-str
 the listed names are also looked for without its quotes, backticks, brackets and `=`.
 
 Anchor `restricted` patterns at both ends all the same, and give the SSH account only the rights it needs. A server that
-hands the line to `cmd.exe` is not covered by this comparison. The built-in `readonly` list names Unix commands: `Remove-Item` or
-`del` are not on it.
+hands the line to `cmd.exe` is not covered by this comparison.
 
 ### Sessions: the line that was checked is the line that runs
 
@@ -212,7 +241,7 @@ SSH_SERVER_PROD_KEYPATH=~/.ssh/id_ed25519
 SSH_SERVER_PROD_MODE=readonly
 SSH_SERVER_PROD_AUDIT_LOG=/var/log/mcp-ssh-prod.jsonl
 
-# For restricted mode
+# DENY_PATTERNS are read in readonly and restricted mode, ALLOW_PATTERNS in restricted only
 SSH_SERVER_PROD_ALLOW_PATTERNS="^docker (ps|logs|inspect);^kubectl get ;^systemctl status "
 SSH_SERVER_PROD_DENY_PATTERNS=" -f $; --force"
 ```

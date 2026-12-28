@@ -2188,8 +2188,11 @@ registerToolConditional(
           // than aborting the whole group (group execution is best-effort).
           const denied = await applyServerPolicy(serverName, 'ssh_execute_group', { group: groupName, command, cwd }, command);
           if (denied) {
-            const errorText = denied.content?.[0]?.text || 'Policy denied';
-            return { stdout: '', stderr: errorText, code: -2, success: false };
+            // Thrown, so that the report counts this server as failed: what is returned counts as a success.
+            const text = denied.content[0].text;
+            let reason = text;
+            try { reason = JSON.parse(text).error ?? text; } catch { /* shown as it is */ }
+            throw new Error(reason);
           }
           const ssh = await getConnection(serverName);
 

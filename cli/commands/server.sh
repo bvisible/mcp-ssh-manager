@@ -58,7 +58,7 @@ cmd_server_add() {
     echo
     print_info "Security mode (optional — press Enter to skip and keep current behavior)"
     print_info "  unrestricted = no filter (default, identical to v3.4.x)"
-    print_info "  readonly     = block mutating tools + built-in destructive command denylist"
+    print_info "  readonly     = block mutating tools + the common commands that write (a guard rail, not a guarantee)"
     print_info "  restricted   = command must match SSH_SERVER_<N>_ALLOW_PATTERNS"
     prompt_input "Mode [unrestricted|readonly|restricted]" "unrestricted" "mode"
     # Normalize empty input to "unrestricted" (preserves pre-v3.5.0 .env output).

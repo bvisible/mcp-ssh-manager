@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.8.0] - 2026-12-28
+
 ### Added
 
 - **A server can be renamed** (#257), in its *Edit* form. Its credentials, security mode, approval, audit log and trusted host key
@@ -19,6 +21,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Update the engine your agents run before you rename a server.** One from before this version does not know the old name: `web` can
 then reach `web_backup`, or the server as an old `.env` declares it, without its approval.
+
+### Changed
+
+- **`readonly` refuses the common commands that write**, not only the destructive ones. `touch`, `cp`, `mkdir`, `ln`, `sed -i`,
+  `crontab -r`, `git pull`, `docker run`, `curl -o`, `kubectl apply`, `mysql -e "DELETE …"` and their like ran on a server in this
+  mode. They are judged by their name, where a command starts, and by their options: `grep install dpkg.log`, `tar tf`, `crontab -l`
+  and `git log` run as before. On a `windows` server, `Remove-Item`, `Set-Content`, `del` and their like are refused too. **If an
+  agent relies on one of these commands on a `readonly` server, it is refused after this update**: use `restricted` with the
+  commands it needs.
+- The *Edit* form, the README and [SECURITY_MODES.md](docs/SECURITY_MODES.md#what-readonly-refuses-in-a-command) now say what this
+  mode is: a guard rail, not a guarantee. A script or an interpreter can still write.
+
+### Fixed
+
+- **The denied patterns of a server are applied in `readonly`.** The form offered them in this mode and only `restricted` read them.
+- `ssh_execute_group` reports a server that refused the command as failed, with the whole reason. It was counted as a success, and
+  `stopOnError` did not stop on it.
+
+### Security
+
+- **`readonly` and approval of destructive commands follow a command further** ([GHSA-xr4q-f9wf-hg64](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-xr4q-f9wf-hg64)).
+  `2>/dev/null c=rm; $c -rf x`, and a name given
+  that way after a here-document or a `$'…'` that holds a quote, ran without being refused or asked about. In `readonly`, so did
+  the script of `trap 'rm x' EXIT`, and that of `sh -c 'rm x'` after such a here-document.
+- The two checks also read a script the way `dash` (the `sh` of Debian and Ubuntu) and `zsh` do. Both keep a `$` that bash drops in
+  front of quotes, so `eval r$""@m x` runs `rm x` there, and it ran without being refused or asked about. So did
+  `c=r\$@m; eval $c x` under approval, in every shell.
+- A line made of a hundred `eval` kept the engine busy for more than 40 seconds on a server that checks its commands. It is read at once.
 
 ## [4.7.0] - 2026-12-27
 

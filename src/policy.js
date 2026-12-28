@@ -19,7 +19,8 @@
 
 import { logger } from './logger.js';
 import { powershellReadings, readApartByPowerShell } from './powershell-reading.js';
-import { commandReadings, commandWordProblem, splitShellCommand } from './shell-segments.js';
+import { cmdletWrites, writingCommand } from './readonly-commands.js';
+import { commandReadings, commandsIn, commandWordProblem, splitShellCommand } from './shell-segments.js';
 
 const MODE_UNRESTRICTED = 'unrestricted';
 const MODE_READONLY = 'readonly';
@@ -60,8 +61,8 @@ export const COMMAND_BEARING_TOOLS = new Set([
 // substring/word matches — not a security boundary, just a guard rail against
 // accidental destructive commands when an operator opts a server into readonly.
 //
-// The user can layer their own DENY_PATTERNS on top via restricted mode for
-// finer control.
+// The common commands that write are judged by their name and options in
+// readonly-commands.js. The server's own DENY_PATTERNS are refused on top of both.
 //
 // A command name is also read after `/bin/` and `/sbin/` (so `/usr/bin/rm`, and
 // `./bin/rm` behind `find -exec`, are `rm`). They are the folders programs live
@@ -139,6 +140,18 @@ function isReadonlyWriteTarget(target) {
   if (/^\/dev\/(?:null|stdout|stderr)$/.test(plain)) return true;
   if (!/^\/tmp\/[A-Za-z0-9._+@%=,:/-]+$/.test(plain)) return false;
   return !/(?:^|\/)\.\.(?:\/|$)/.test(plain);
+}
+
+/**
+ * The first command that writes, among those a line starts.
+ * @param {{commands: string[][], overflow: boolean}} read
+ * @param {boolean} windows
+ * @returns {string|null|undefined}
+ */
+function commandThatWrites({ commands, overflow }, windows) {
+  if (overflow) return 'a command among more than are read';
+  const context = { mayWrite: isReadonlyWriteTarget, windows, commandsIn, commandsOf: line => commandReadings(line).commands().commands };
+  return commands.map(words => writingCommand(words, context)).find(Boolean);
 }
 
 /**
@@ -365,15 +378,26 @@ export function evaluatePolicy(serverConfig, toolName, command, args) {
       // and backticks: `echo $(rm -rf x)` has no space before its `rm`.
       // Each of them as the shell reads it too: `r\<newline>m`, `r""m` and `r${x}m` are `rm`.
       // And as the command it is inside a group: `(rm x)`, `{rm x}` and `if "rm" x` run `rm` (GHSA-c577-5jq9-pqq3).
-      const { finds, unreadable, writes } = commandReadings(command);
+      const { finds, commands, unreadable, writes } = commandReadings(command);
       if (unreadable) {
         return {
           allowed: false,
           reason: `Command refused on server "${serverConfig.name}" (mode: readonly): it uses ${unreadable}, which the destructive patterns cannot follow.`,
         };
       }
-      const windowsTexts = serverConfig.platform === 'windows' ? powershellReadings(command) : [];
-      const destructive = READONLY_DENY_REGEX.find(re => finds(re) || windowsTexts.some(text => re.test(text)));
+      const isWindows = serverConfig.platform === 'windows';
+      const windowsTexts = isWindows ? powershellReadings(command) : [];
+      /** @param {RegExp} re */
+      const named = re => finds(re) || windowsTexts.some(text => re.test(text));
+      // The form of a server offers denied patterns in this mode too: up to 4.7.0 they were read in `restricted` only.
+      const denied = getCompiledPatterns(serverConfig).deny.find(named);
+      if (denied) {
+        return {
+          allowed: false,
+          reason: `Command refused on server "${serverConfig.name}" (mode: readonly): matches DENY pattern ${denied}.`,
+        };
+      }
+      const destructive = READONLY_DENY_REGEX.find(named);
       if (destructive) {
         return {
           allowed: false,
@@ -387,6 +411,13 @@ export function evaluatePolicy(serverConfig, toolName, command, args) {
         return {
           allowed: false,
           reason: `Command refused on server "${serverConfig.name}" (mode: readonly): it redirects output to "${stray}", and readonly only lets a redirection write to /dev/null, /dev/stdout, /dev/stderr or a plain path under /tmp/.`,
+        };
+      }
+      const writing = commandThatWrites(commands(), isWindows) ?? windowsTexts.map(cmdletWrites).find(Boolean);
+      if (writing) {
+        return {
+          allowed: false,
+          reason: `Command refused on server "${serverConfig.name}" (mode: readonly): "${writing}" changes something as it is used here.`,
         };
       }
     }

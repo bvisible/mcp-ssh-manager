@@ -477,5 +477,8 @@
   "Your decision may not have arrived. If the request is still in the list, decide again.": "決定が届いていない可能性があります。リクエストがまだ一覧にある場合は、もう一度決定してください。",
   "{{v0}} still leads to this server, for the agents that use that name. Groups, jump servers and saved commands follow the new name.": "{{v0}} は、その名前を使うエージェントのために、引き続きこのサーバーに接続します。グループ、踏み台サーバー、保存済みコマンドは新しい名前に自動的に切り替わります。",
   "With an older engine, the old name can reach another server, or this one without its approval: update the engine first.": "古いエンジンでは、旧名のコマンドが別のサーバーに届いたり、このサーバーに承認なしで届いたりすることがあります。先にエンジンを更新してください。",
-  "Its former names still lead here: {{v0}}": "以前の名前も引き続きここに接続されます：{{v0}}"
+  "Its former names still lead here: {{v0}}": "以前の名前も引き続きここに接続されます：{{v0}}",
+  "Read only refuses the tools and the common commands that change something. It is a guard rail, not a guarantee: a script or a program can still write. Use an account that cannot write when you need certainty.": "読み取り専用は、何かを変更する一般的なツールとコマンドを拒否します。これは安全策であり、保証ではありません。スクリプトやプログラムは依然として書き込みを行えます。確実性が必要な場合は、書き込みできないアカウントを使用してください。",
+  "One regular expression per line. A command that matches one is refused.": "1行に1つの正規表現を指定します。いずれかに一致するコマンドは拒否されます。",
+  "One regular expression per line. They are not applied in Unrestricted mode.": "1行に1つの正規表現を指定します。制限なしモードでは適用されません。"
 }

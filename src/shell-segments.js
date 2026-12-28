@@ -988,7 +988,7 @@ const wordsOfCommand = segment => splitWords(segment.replace(FUNCTION_HEAD, '').
  * @returns {string|null}
  */
 function plainValue(word) {
-  const outside = word.replace(/'[^']*'/g, '');
+  const outside = word.replace(/'[^']*'/g, '').replace(/\\[\s\S]/g, '');
   if (/[$`]/.test(outside) || /[*?[{}~]/.test(outside.replace(/"[^"]*"/g, ''))) return null;
   const reading = readOne(word);
   if (reading.unreadable || reading.guessed) return null;
@@ -996,15 +996,25 @@ function plainValue(word) {
 }
 
 /**
+ * @typedef {Object} Parameters
+ * @property {Map<string, Set<string>>} values - The plain words each name can hold
+ * @property {Set<string>} dynamic - The names filled with a word the reader cannot know
+ * @property {(string|null)[][]} lists - What `$1`, `$2`… can hold, null for a word that is not known
+ */
+
+/**
  * Where the line gives a name a value: assignments, `for`, `set --`, `read` and the like.
  * @param {string[]} segments
+ * @param {Parameters|null} [around] - What the line around this one sets, when this one is a script it holds:
+ *   `c=rm; eval '$c x'` runs `rm x`
+ * @returns {Parameters}
  */
-function parametersOf(segments) {
+function parametersOf(segments, around = null) {
   /** @type {Map<string, Set<string>>} */
-  const values = new Map();
-  const dynamic = new Set();
+  const values = new Map([...around?.values ?? []].map(([name, known]) => [name, new Set(known)]));
+  const dynamic = new Set(around?.dynamic);
   /** @type {(string|null)[][]} */
-  const lists = [];
+  const lists = [...around?.lists ?? []];
   /** @type {(name: string, word: string) => void} */
   const give = (name, word) => {
     const plain = plainValue(word);
@@ -1015,7 +1025,8 @@ function parametersOf(segments) {
   for (const segment of segments) {
     // What a function is called with is not followed: inside it, `$1`, `$@` and the like can be any word.
     if (FUNCTION_HEAD.test(segment.trim())) lists.push([null]);
-    const words = wordsOfCommand(segment);
+    // A redirection can stand before an assignment: `2>/dev/null c=rm`.
+    const words = wordsOfCommand(withoutRedirections(segment) ?? segment);
     let at = 0;
     while (at < words.length && ASSIGNMENT.test(words[at])) {
       const equals = words[at].indexOf('=');
@@ -1166,14 +1177,16 @@ function filledFromElsewhere(segments, parameters) {
  * the text as typed first, then what the shell makes of it (see above).
  *
  * @param {string[]} segments - What `splitShellCommand` returned
- * @returns {{texts: string[], anchored: string[], unreadable: string|null, guessed: string|null, overflow: boolean}}
+ * @param {Parameters|null} [around] - See `parametersOf`
+ * @returns {{texts: string[], anchored: string[], valued: string[], parameters: Parameters, unreadable: string|null, guessed: string|null, overflow: boolean}}
+ *   `valued`: the segments again, with the values the line gives its parameters;
  *   `anchored`: see `addAnchored`;
  *   `unreadable`: something no reading follows (`$_`), to refuse in every mode;
  *   `guessed`: something read by guesses (`${x:-word}`, `{a,b}`), which a mode
  *   that holds the line to an allowlist refuses;
  *   `overflow`: whether part of the line was left unread
  */
-export function readSegments(segments) {
+export function readSegments(segments, around = null) {
   const found = collection();
   const anchored = collection();
   let overflow = false;
@@ -1181,7 +1194,7 @@ export function readSegments(segments) {
   let unreadable = null;
   /** @type {string|null} */
   let guessed = null;
-  const parameters = parametersOf(segments);
+  const parameters = parametersOf(segments, around);
   const valued = withValues(segments, parameters);
   overflow ||= valued.overflow;
   unreadable ||= filledFromElsewhere(segments, parameters);
@@ -1249,6 +1262,8 @@ export function readSegments(segments) {
   return {
     texts: [...found.texts],
     anchored: [...anchored.texts],
+    valued: valued.texts,
+    parameters,
     unreadable,
     guessed,
     overflow: overflow || found.full() || anchored.full()
@@ -1298,6 +1313,10 @@ const QUOTED_TARGET = /(?<!\d)\d*(?:>>|>\||[<>])[ \t]*(?:"[^"\n]*"|'[^'\n]*')/g;
 const SEPARATOR = /[ \t\n;&|()<>`]/;
 /** Substitutions inside substitutions that are followed. */
 const SUBSTITUTION_ROUNDS = 6;
+/** A here-document whose text is expanded: its delimiter is not quoted. */
+const HERE_DOCUMENT = /(?<!<)<<-?[ \t]*[A-Za-z0-9_]/;
+const EXPANDED_TO_NOTHING = /\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\}|[@*])/g;
+const JOINED_LINES = /(?<!\\)\\+\n/g;
 
 /**
  * Whether the substitution found at `at` is a word of its own, quoted or not:
@@ -1389,9 +1408,10 @@ function holdArguments(line) {
 /**
  * The command with each word read on its own, then each command in it.
  * @param {string} command
+ * @param {Parameters|null} around - See `parametersOf`
  * @returns {{texts: string[], anchored: string[], overflow: boolean, unreadable: string|null}}
  */
-function wordByWord(command) {
+function wordByWord(command, around) {
   // Lines joined as the shell joins them. A comment keeps its backslash to itself, so
   // the comments are also taken out first; they can hold the `)` that seems to end a
   // substitution, so they are taken out afterwards too, as are `case … esac`, whose
@@ -1400,6 +1420,8 @@ function wordByWord(command) {
   const uncommented = [command.replace(COMMENT, ''), command.replace(COMMENT_OR_STRING, (_, string) => string ?? '')];
   let bases = [...new Set([command, ...uncommented].map(text => text.replace(CONTINUATION, '').replace(DESCRIPTOR_COPY, ' ')))];
   bases = [...new Set([...bases, ...bases.map(text => text.replace(/\\([$`\\])/g, '$1'))])];
+  // The shell expands what a here-document holds, single quotes or not, before another shell reads it: `'r${u}m'` is `'rm'`.
+  if (HERE_DOCUMENT.test(command)) bases = [...new Set([...bases, ...bases.map(text => text.replace(EXPANDED_TO_NOTHING, '').replace(JOINED_LINES, ''))])];
   for (const [pattern, replacement] of /** @type {const} */ ([[COMMENT, ''], [CASE, ':'], [QUOTED_TARGET, ' ']])) {
     bases = [...new Set([...bases, ...bases.map(text => text.replace(pattern, replacement))])];
   }
@@ -1449,10 +1471,14 @@ function wordByWord(command) {
       }
     }
   }
+  // `c=rm; $c x` behind a here-document that holds a quote is still `rm x`.
+  const pieces = [...found.texts];
+  const valued = withValues(pieces, parametersOf(pieces, around));
+  for (const text of valued.texts) found.command(text);
   return {
     texts: [...found.texts],
     anchored: [...anchored.texts],
-    overflow: unexpanded || lines.full() || found.full() || anchored.full(),
+    overflow: unexpanded || valued.overflow || lines.full() || found.full() || anchored.full(),
     unreadable
   };
 }
@@ -1460,6 +1486,11 @@ function wordByWord(command) {
 /** Shells whose `-c` option takes a script, and how deep the scripts inside scripts are read. */
 const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'ash', 'fish']);
 const SCRIPT_DEPTH = 4;
+/** How many scripts one line can hold, and how much text in all, before the rest of them is left unread. */
+const SCRIPT_COUNT = 256;
+const SCRIPT_TEXT = 400_000;
+/** The `$` in front of quotes: part of them to bash and ksh, a `$` of its own to zsh before `"`, and to dash before both. */
+const KEPT_DOLLARS = [/(?<!\\)\$(?=")/g, /(?<!\\)\$(?=["'])/g];
 
 /**
  * The words that make up each script a command hands to a shell: the word after `-c` of `sh`, `bash`…, and what
@@ -1470,11 +1501,14 @@ const SCRIPT_DEPTH = 4;
 function scriptWordsOf(words) {
   /** @type {string[][]} */
   const found = [];
-  words.forEach((word, at) => {
+  for (const [at, word] of words.entries()) {
     const name = nameOf(word);
     if (name === 'eval') {
+      // What comes after belongs to this script, another `eval` in it too.
       found.push(words.slice(at + 1));
-    } else if (SHELLS.has(name)) {
+      break;
+    }
+    if (SHELLS.has(name)) {
       for (let j = at + 1; j < words.length; j++) {
         if (/^[-+][oO]$/.test(words[j])) { j++; continue; }
         if (/^-[A-Za-z]*c[A-Za-z]*$/.test(words[j])) {
@@ -1484,18 +1518,94 @@ function scriptWordsOf(words) {
         if (!/^[-+]/.test(words[j])) break;
       }
     }
-  });
+  }
   return found;
 }
 
 /**
+ * The script `trap` keeps for later: `trap 'rm x' EXIT` runs `rm x` when the shell ends.
+ * @param {string[]} words
+ * @returns {string[][]}
+ */
+function trapWordsOf(words) {
+  return words.flatMap((word, at) => {
+    if (nameOf(word) !== 'trap') return [];
+    const action = words[words[at + 1] === '--' ? at + 2 : at + 1];
+    return action === undefined || action === '-' ? [] : [[action]];
+  });
+}
+
+/**
  * The scripts a command line hands to a shell, read without their quotes. `sh -c 'r""m -rf x'` runs `rm -rf x`, and
- * a pattern looking at the text as typed does not see it (GHSA-fvqx-3723-q9wg).
+ * a pattern looking at the text as typed does not see it (GHSA-fvqx-3723-q9wg). An expansion in a word is read as
+ * itself and as nothing: `eval r$u""m x` runs `rm x`.
  * @param {string[]} segments
  * @returns {string[]}
  */
-const scriptsOf = segments => segments.flatMap(segment => scriptWordsOf(wordsOfCommand(segment))
-  .map(words => words.map(word => readOne(word).read.unquoted).join(' ')));
+const scriptsOf = segments => segments.flatMap(segment => {
+  const words = wordsOfCommand(segment);
+  return [...scriptWordsOf(words), ...trapWordsOf(words)]
+    .flatMap(script => /** @type {const} */ (['unquoted', 'bare']).map(kind => script.map(word => readOne(word).read[kind]).join(' ')));
+});
+
+/**
+ * The same where the quotes may have been read apart (see `wordByWord`): `sh -c touch x` can be what is left of
+ * `sh -c 'touch x'`, so everything after `-c` is read as the script.
+ * @param {string[]} texts
+ * @returns {string[]}
+ */
+const scriptsLeftIn = texts => texts.flatMap(text => {
+  const found = /(?:^|[ \t/])(?:(?:sh|bash|dash|zsh|ksh|ash|fish)(?:[ \t]+[-+][^ \t]+)*?[ \t]+-[A-Za-z]*c[A-Za-z]*|trap(?:[ \t]+--)?)[ \t]+(?=[^ \t])/.exec(text);
+  return found ? [text.slice(found.index + found[0].length).replace(/['"]/g, '')] : [];
+});
+
+/** How many commands that launchers start are followed in one simple command. */
+const LAUNCHED_LIMIT = 64;
+
+/**
+ * Where commands start in the words of a simple command, each from its name on: the command itself, and those its
+ * launchers start. `find . -exec env A=1 touch {} +` holds `find …`, `env …` and `touch …`.
+ * @param {string[]} words
+ * @returns {string[][] & {overflow: boolean}}
+ */
+export function commandsIn(words) {
+  let at = 0;
+  // `case x in a) touch f;; b) rm f;; esac`: a command starts after the pattern, in the same word or the next one.
+  if (words[0] === 'case') at = Math.max(words.indexOf('in', 2), 0) + 1;
+  const pattern = words.findIndex((word, index) => index >= at && word.includes(')'));
+  // In a reading without its brackets, the pattern cannot be told from a command: another reading has them.
+  if (at > 0 && pattern < 0) return Object.assign([], { overflow: false });
+  if (pattern >= 0 && (at > 0 || pattern === 0) && /^[^(]*\)/.test(words[pattern])) {
+    words = [words[pattern].replace(/^[^)]*\)/, ''), ...words.slice(pattern + 1)];
+    at = 0;
+  }
+  while (at < words.length && (ASSIGNMENT.test(words[at]) || BEFORE_A_COMMAND.has(words[at]) || !words[at])) at++;
+  if (at >= words.length) return Object.assign([], { overflow: false });
+  const launched = launchedWords(words);
+  const starts = [at];
+  for (let i = at + 1; i < words.length && starts.length <= LAUNCHED_LIMIT; i++) if (launched[i]) starts.push(i);
+  return Object.assign(starts.map(start => words.slice(start)), { overflow: launched.overflow || starts.length > LAUNCHED_LIMIT });
+}
+
+/**
+ * Every command the texts hold, each as its words without their quotes and without its redirections.
+ * @param {string[]} texts
+ * @returns {{commands: string[][], overflow: boolean}}
+ */
+function commandsOfTexts(texts) {
+  const commands = [];
+  const seen = new Set();
+  let overflow = false;
+  for (const text of texts) {
+    const line = withoutRedirections(text) ?? text;
+    if (seen.has(line)) continue;
+    seen.add(line);
+    const found = commandsIn(wordsOfCommand(line).map(word => (/['"\\]/.test(word) ? readOne(word).read.unquoted : word)));
+    overflow ||= found.overflow;
+    commands.push(...found);
+  }
+  return { commands, overflow };
+}
 
 /**
  * What the patterns naming a command to refuse, or to ask about, are tested on:
@@ -1504,26 +1614,58 @@ const scriptsOf = segments => segments.flatMap(segment => scriptWordsOf(wordsOfC
  *
  * @param {string} command
  * @param {number} [depth] - How many scripts (`sh -c`, `eval`) the line is already inside
- * @returns {{finds: (pattern: RegExp) => boolean, unreadable: string|null, guessed: string|null, overflow: boolean, writes: string[]}}
+ * @param {{read: Set<string>, size: number, around: Parameters|null}} [state] - The scripts already read, each once, and
+ *   what the line around this one sets
+ * @returns {{finds: (pattern: RegExp) => boolean, commands: () => {commands: string[][], overflow: boolean}, unreadable: string|null,
+ *   guessed: string|null, overflow: boolean, writes: string[]}}
  *   `finds`: whether a pattern, without the `g` or `y` flag, matches one of the
- *   readings; `writes`: the targets of the redirections that open a file, in the line and in the
+ *   readings; `commands`: the commands the line starts, as words, for a check that looks at names and options;
+ *   `writes`: the targets of the redirections that open a file, in the line and in the
  *   scripts inside it, as typed; the others as in `readSegments`
  */
-export function commandReadings(command, depth = 0) {
+export function commandReadings(command, depth = 0, state = { read: new Set(), size: 0, around: null }) {
+  const { around } = state;
   const { segments, substitutions, writes, problem, tooDeep } = splitShellCommand(command);
-  const main = readSegments([...segments, ...substitutions]);
+  const main = readSegments([...segments, ...substitutions], around);
   const misleading = MAY_MISLEAD.some(re => re.test(command))
     || (SUBSTITUTION.test(command) && HIDES_THE_END.test(command))
     || Boolean(problem?.startsWith('an unterminated'));
-  const other = misleading ? wordByWord(command) : { texts: [], anchored: [], overflow: false, unreadable: null };
+  const other = misleading ? wordByWord(command, around) : { texts: [], anchored: [], overflow: false, unreadable: null };
   // A script handed to `sh -c` or `eval` is a line of its own, read the same way.
-  const scripts = scriptsOf([...segments, ...substitutions]);
-  const inner = depth < SCRIPT_DEPTH ? scripts.map(script => commandReadings(script, depth + 1)) : [];
+  const scripts = scriptsOf([...segments, ...substitutions, ...main.valued, ...other.texts]);
+  // What is left of a script without its quotes tells its commands, not where a redirection in it writes.
+  const left = new Set(misleading ? scriptsLeftIn(other.texts) : []);
+  for (const script of scripts) left.delete(script);
+  let unreadScripts = depth >= SCRIPT_DEPTH && scripts.length > 0;
+  /** @type {ReturnType<typeof commandReadings>[]} */
+  const inner = [];
+  for (const script of depth < SCRIPT_DEPTH ? new Set([...scripts, ...left]) : []) {
+    // `eval eval eval … x` holds a script for each word, and each of them the ones after it.
+    if (!script.trim() || state.read.has(script)) continue;
+    if (state.read.size >= SCRIPT_COUNT || (state.size > 0 && state.size + script.length > SCRIPT_TEXT)) { unreadScripts = true; break; }
+    state.read.add(script);
+    state.size += script.length;
+    const reading = commandReadings(script, depth + 1, Object.assign(state, { around: main.parameters }));
+    inner.push(left.has(script) ? { ...reading, writes: [], unreadable: null, guessed: null } : reading);
+  }
+  // A script reads that `$` a second time: `eval r$""@m x` runs `r$@m x` in dash and zsh, which is `rm x`.
+  const kept = new Set(scripts.length > 0 ? KEPT_DOLLARS.map(dollar => command.replace(dollar, '\\$')) : []);
+  kept.delete(command);
+  for (const line of kept) {
+    if (state.read.has(line)) continue;
+    state.read.add(line);
+    inner.push(commandReadings(line, depth, Object.assign(state, { around })));
+  }
   const texts = [...new Set([command, ...main.texts, ...other.texts])];
   const anchored = [...new Set([...main.anchored, ...other.anchored])];
-  const overflow = tooDeep || main.overflow || other.overflow || (depth >= SCRIPT_DEPTH && scripts.length > 0) || inner.some(each => each.overflow);
+  const overflow = tooDeep || main.overflow || other.overflow || unreadScripts || inner.some(each => each.overflow);
   return {
     finds: pattern => texts.some(text => pattern.test(text)) || anchored.some(text => pattern.exec(text)?.index === 0) || inner.some(each => each.finds(pattern)),
+    commands: () => {
+      const own = commandsOfTexts([...main.texts, ...other.texts]);
+      const deeper = inner.map(each => each.commands());
+      return { commands: [...own.commands, ...deeper.flatMap(each => each.commands)], overflow: own.overflow || deeper.some(each => each.overflow) };
+    },
     unreadable: main.unreadable ?? other.unreadable ?? inner.find(each => each.unreadable)?.unreadable ?? (tooDeep ? TOO_DEEP : overflow ? TOO_MUCH : null),
     guessed: main.guessed ?? inner.find(each => each.guessed)?.guessed ?? null,
     overflow,
