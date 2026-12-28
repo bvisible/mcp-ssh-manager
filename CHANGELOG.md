@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.9.0] - 2026-12-29
+
 ### Changed
 
 - **Every server shows *Edit* and *Delete***, on its card and in the list (#261). They were behind a pencil without a word in the

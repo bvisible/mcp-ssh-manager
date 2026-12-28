@@ -140,6 +140,7 @@ async function main() {
   const frames = fs.mkdtempSync(path.join(os.tmpdir(), 'demo-frames-'));
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'record-profile-'));
   const chrome = spawn(CHROME, [
+    '--headless=new',   // no window: the machine stays usable while it records
     `--remote-debugging-port=${PORT}`,
     `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check',
@@ -159,8 +160,20 @@ async function main() {
   // for a screenshot that gets a window frame composited around it, wrong here,
   // where the video is shown edge to edge and the reserved strip reads as a
   // layout bug with nothing in it.
+  // The interface follows the system language, and the scenes below find their
+  // buttons by English names.
+  const { userAgent } = await cdp.send('Browser.getVersion');
+  await cdp.send('Emulation.setUserAgentOverride',
+    { userAgent: userAgent.replace('HeadlessChrome', 'Chrome'), acceptLanguage: 'en-US' });
+  // Light whatever the machine is set to, so two recordings look alike.
+  await cdp.send('Emulation.setEmulatedMedia',
+    { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
   await cdp.send('Page.navigate', { url: base });
   await sleep(2500);
+  // The welcome note would cover the first scene.
+  await cdp.send('Runtime.evaluate', { expression:
+    'document.querySelector("[role=dialog] button[aria-label=Close]")?.click()' });
+  await sleep(500);
 
   let shot = 0;
   let recording = true;
