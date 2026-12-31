@@ -48,6 +48,11 @@ Also refused, because they run or change things the patterns never see:
   and parentheses that are not quoted or escaped (a subshell to `sh`, a command
   to zsh and fish; `\(` and `'('` are fine).
 
+Where some shells start a second command and others do not, that command has to match an allow pattern too.
+`ls &>/dev/null touch x` is one command to bash and zsh. `dash`, which is `sh` on Debian and Ubuntu, and `ksh` read
+`ls &`, then `touch x`. With nothing behind it, `ls &>/dev/null` is `ls` to all of them and passes. Up to 4.9.0 only the
+first reading was checked ([GHSA-mcgc-94j8-mw95](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-mcgc-94j8-mw95)).
+
 A comment is a `#` that starts a word, up to the end of its line. It is not part of
 the command it follows, so `ls -l # list; all` is one command, `ls -l`, and an
 apostrophe or a backslash in a comment changes nothing. Up to 4.3.2 comments were

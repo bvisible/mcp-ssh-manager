@@ -33,7 +33,10 @@
  *     `${x#pattern}`, ksh's and bash's `${ command; }`);
  *   - a backslash that ends a line between two characters is refused: the shell
  *     joins them, so `$` and `(` on two lines are a substitution
- *     (GHSA-m78v-cj8x-vppq).
+ *     (GHSA-m78v-cj8x-vppq);
+ *   - where some shells start another command and others do not, both readings are
+ *     given: `ls &>f touch x` is `ls &` and `>f touch x` to dash and ksh, and zsh ends
+ *     a command at a `}` that closes nothing when a backslash and a newline follow it.
  *
  * Each of those sets `problem` and the reading goes on as before, so a caller
  * that only wants the segments (readonly mode) still gets them.
@@ -105,7 +108,8 @@ function closingBacktick(text, start) {
 
 /**
  * @typedef {object} ShellSegments
- * @property {string[]} segments - Each simple command, trimmed, in order
+ * @property {string[]} segments - Each simple command, trimmed, in order; one that only some shells
+ *   cut in several is followed by its pieces
  * @property {string[]} substitutions - The command text inside every `$(…)`,
  *   backtick pair or process substitution, split the same way, nested ones included
  * @property {string[]} writes - Targets of redirections that open a file for
@@ -129,9 +133,21 @@ export function splitShellCommand(command, depth = 0) {
   // and after ; & | or a newline. A `#` there is a comment; anywhere else it is
   // part of a word (`a#b`, `$#`, `16#ff`).
   let wordStart = true;
+  // Where, in `current`, one shell or another starts a new command: at the `&` of `&>` and at such a `}`.
+  /** @type {number[]} */
+  let cuts = [];
+  // The `{` of the word that are still open.
+  let openBraces = 0;
 
   const endSegment = () => {
     if (current.trim()) result.segments.push(current.trim());
+    if (cuts.length) {
+      const pieces = [0, ...cuts.map(at => at + 1)].map((from, index) => current.slice(from, cuts[index]));
+      // A piece that is only a redirection starts nothing: `ls &>/dev/null` is `ls` to all of them.
+      const commands = pieces.filter((piece, index) => index === 0 || startsSomething(piece));
+      if (commands.length > 1) result.segments.push(...commands.map(piece => piece.trim()).filter(Boolean));
+      cuts = [];
+    }
     current = '';
   };
   /** @param {string} body */
@@ -287,6 +303,7 @@ export function splitShellCommand(command, depth = 0) {
     }
     if (ch === '>' || (ch === '&' && text[i + 1] === '>') || (ch === '<' && text[i + 1] === '>')) {
       // >, >>, >|, &>, &>>, >&N and <> all open something for writing.
+      if (ch === '&') cuts.push(current.length);
       let j = i + (ch === '>' ? 1 : 2);
       if (ch !== '<' && (text[j] === '>' || text[j] === '|')) j++;
       let copiesDescriptor = false;
@@ -330,6 +347,13 @@ export function splitShellCommand(command, depth = 0) {
       const operator = CONTROL_OPERATORS.exec(text.slice(i));
       i += operator ? operator[0].length : 1;
       continue;
+    }
+    if (wordStart) openBraces = 0;
+    if (ch === '{') openBraces++;
+    if (ch === '}' && --openBraces < 0) {
+      // Only there: `a} b` on one line is an error to zsh, and `@{ a = 1 } -b` is a table to PowerShell.
+      if (text.startsWith('\\\n', i + 1)) cuts.push(current.length);
+      openBraces = 0;
     }
     current += ch;
     // Only a space or a tab is a blank to the shells; a form feed or a carriage return is part of a word.
@@ -826,6 +850,15 @@ function redirectionIn(word) {
     if (found && found.index === 0) return [i, i + found[0].length];
   }
   return null;
+}
+
+/**
+ * Whether a piece of a command holds more than redirections and lines that go on.
+ * @param {string} piece
+ */
+function startsSomething(piece) {
+  const text = piece.replace(/\\\n/g, ' ').trim();
+  return (withoutRedirections(text) ?? text) !== '';
 }
 
 /**

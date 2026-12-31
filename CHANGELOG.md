@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.9.1] - 2026-12-31
+
+### Security
+
+- **`restricted` let a second command run behind `&>`**
+  ([GHSA-mcgc-94j8-mw95](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-mcgc-94j8-mw95)). `dash` and `ksh` read
+  `ls &>/dev/null touch x` as `ls &`, then `touch x`; the check knew the reading of bash only, where `touch x` are arguments of `ls`.
+  `sh` is `dash` on Debian and Ubuntu, and a command with a time limit goes through it. Both readings are checked now. So are those
+  of a `}` that closes nothing before a backslash and a newline, where `zsh` ends the command.
+- `readonly` missed the same second command when it was one of those it refuses since 4.8.0, such as `touch` or `cp`.
+
 ### Changed
 
 - **The npm package is a third lighter** (#268, by @JaviCKP): 1.02 MB to download instead of 1.64. The guides, the video, the examples,
