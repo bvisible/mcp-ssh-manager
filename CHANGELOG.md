@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The npm package is a third lighter** (#268, by @JaviCKP): 1.02 MB to download instead of 1.64. The guides, the video, the examples,
+  the brand files, the Homebrew formula and the sources of the desktop application stay in the repository. The program reads none of them.
+
 ## [4.9.0] - 2026-12-29
 
 ### Changed

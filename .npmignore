@@ -88,11 +88,12 @@ ui/
 # Repository-only documentation, brand assets, examples, Homebrew formula, and
 # the separate desktop app wrapper: nothing at runtime reads these (the desktop
 # installer is downloaded from GitHub Releases at runtime).
-docs/
-brand/
-desktop/
-examples/
-Formula/
+# The leading slash keeps the rule at the root: a skill may ship an examples/ of its own.
+/docs/
+/brand/
+/desktop/
+/examples/
+/Formula/
 # The README's download badges: computed by a scheduled workflow, read on GitHub.
 scripts/download-stats.mjs
 

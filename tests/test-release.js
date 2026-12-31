@@ -75,6 +75,22 @@ try {
   const npmignore = fs.readFileSync(new URL('.npmignore', root), 'utf8').split('\n').map(line => line.trim());
   assert.ok(npmignore.includes('!dist/ui/**'), '.npmignore must let the built interface into the package');
   assert.ok(npmignore.includes('ui/'), 'the interface sources must stay out of the package');
+  // The repository's own folders stay out of the package, at its root only: a
+  // skill may carry an `examples/` or a `docs/` of its own, and that one ships.
+  const packed = path.join(scratch, 'packed');
+  const own = ['docs', 'brand', 'desktop', 'examples', 'Formula'];
+  for (const folder of [...own, ...own.map(name => `skills/any/${name}`)]) {
+    fs.mkdirSync(path.join(packed, folder), { recursive: true });
+    fs.writeFileSync(path.join(packed, folder, 'file.md'), 'x');
+  }
+  fs.writeFileSync(path.join(packed, 'package.json'), '{"name":"packed","version":"1.0.0"}');
+  fs.copyFileSync(new URL('.npmignore', root), path.join(packed, '.npmignore'));
+  const pack = spawnSync('npm', ['pack', '--dry-run', '--json'], { cwd: packed, encoding: 'utf8', shell: process.platform === 'win32' });
+  assert.equal(pack.status, 0, pack.stderr);
+  /** @type {any[]} */
+  const [listing] = Object.values(JSON.parse(pack.stdout));
+  assert.deepEqual(listing.files.map(file => file.path).filter(name => name.endsWith('file.md')).sort(),
+    own.map(name => `skills/any/${name}/file.md`).sort(), 'only the folders at the root of the repository stay out of the package');
   const gitignore = fs.readFileSync(new URL('.gitignore', root), 'utf8').split('\n').map(line => line.trim());
   assert.ok(gitignore.includes('dist/') && !gitignore.includes('!dist/ui/'), 'dist/ is generated and must be ignored, dist/ui included');
   // `prepack` runs inside `npm pack --json`, whose stdout is machine-read by
