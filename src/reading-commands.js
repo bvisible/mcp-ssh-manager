@@ -12,6 +12,7 @@
  *
  * Reading is not harmless in every sense: `cat` shows a private key as well as a log. The account decides that.
  */
+import path from 'node:path';
 import { commandReadings, splitShellCommand } from './shell-segments.js';
 import { readApartByPowerShell } from './powershell-reading.js';
 
@@ -35,6 +36,8 @@ import { readApartByPowerShell } from './powershell-reading.js';
  * @property {number} [max] - How many other words there can be
  * @property {RegExp} [operands] - What each of the other words looks like
  * @property {string} [needs] - One of these options has to be there
+ * @property {boolean} [ordered] - Whether an option may only stand before the other words, where some systems stop
+ *   reading them: `uniq a -c` writes a file named `-c` on macOS
  * @property {boolean} [bare] - With `verbs`: whether the program may be called without one
  * @property {Record<string, Rule>} [verbs] - What it may be asked to do, by the first word that is no option
  */
@@ -73,6 +76,7 @@ function operandsOf(words, options, first = false, given = new Set()) {
     const word = words[i];
     if (!word.operand) return null;
     const { text, known } = word;
+    if (options.ordered && operands.length && text.startsWith('-') && text !== '-') return null;
     if (text === '--') return first ? words.slice(i + 1) : [...operands, ...words.slice(i + 1)];
     if (!text.startsWith('-') || text === '-') {
       if (first) return words.slice(i);
@@ -172,8 +176,9 @@ const find = words => {
     }
     // `-execdir` looks its program up from the folder it is in.
     if (text !== '-exec') return false;
-    const end = words.findIndex((word, at) => at > i && (word.text === ';' || (word.text === '+' && words[at - 1].text === '{}')));
-    if (end < 0) return false;
+    // BusyBox ends it at any `+`, the others at the one behind `{}`.
+    const end = words.findIndex((word, at) => at > i && (word.text === ';' || word.text === '+'));
+    if (end < 0 || (words[end].text === '+' && words[end - 1].text !== '{}')) return false;
     const inner = words.slice(i + 1, end);
     if (!inner.length || !readsWhateverFollows(inner)) return false;
     i = end;
@@ -214,13 +219,14 @@ const SED_PLACE = `(?:\\d+|\\$|/${SED_TEXT}/)`;
 const SED_COMMAND = `(?:${SED_PLACE}(?:,${SED_PLACE})?!?)?(?:[pdq=]|s/${SED_TEXT}/${SED_TEXT}/[gpiI0-9]*)`;
 /** Prints, deletes, quits and replaces. `w`, `r`, `e` and every other command of sed is left out. */
 const SED_READS = new RegExp(`^${SED_COMMAND}(?:; ?${SED_COMMAND})*$`);
-/** @type {Rule} */
+/** macOS stops reading options at the first word that is none: `sed 'w out' -e p` writes `out` there. @type {Rule} */
 const sed = words => {
   /** @type {Word[]} */
   const scripts = [];
   /** @type {Word[]} */
   const rest = [];
   for (let i = 0; i < words.length; i++) {
+    if (words[i].text.startsWith('-') && rest.some(({ text }) => !text.startsWith('-') || text === '-' || text === '--')) return false;
     if (words[i].known && /^-[nEr]*e$/.test(words[i].text)) {
       if (!words[++i]) return false;
       scripts.push(words[i]);
@@ -242,6 +248,34 @@ const shell = (words, depth) => words.length === 2 && words.every(word => word.k
 const test = words => words.every(({ text, known }) => known && /^[\w./:=!@%+, -]*$/.test(text) && !/^-[vR]$/.test(text));
 /** @type {Rule} */
 const bracket = (words, depth) => words.length > 0 && words[words.length - 1].text === ']' && follows(test, words.slice(0, -1), depth);
+
+/**
+ * `%n` sets a variable, and so does `-v`. ksh computes the word of a number, and looks inside `[…]` for it.
+ * @type {Rule}
+ */
+const printf = ([format, ...rest]) => {
+  if (!format?.known || format.text.startsWith('-')) return false;
+  const conversions = format.text.match(/%[-+ #0]*\d*(?:\.\d+)?[A-Za-z%]?/g) ?? [];
+  if (!conversions.every(each => /[sbcqdiouxXeEfFgG%]$/.test(each) && each !== '%')) return false;
+  return conversions.every(each => /[sbcq%]$/.test(each)) || rest.every(({ text, known }) => known && /^[\w./:+, -]*$/.test(text));
+};
+
+/** `command rm -v x` removes: the option is that of `rm`. @type {Rule} */
+const command = ([option, ...names]) => option?.known === true && /^-[vV]$/.test(option.text) && names.length > 0
+  && names.every(({ text, operand }) => operand && !text.startsWith('-'));
+
+/** What a number behind `-d` sets on older systems is the kernel's daylight saving time. @type {Rule} */
+const date = (words, depth) => !words.some(({ text }, at) => /^-[A-Za-z]*d\d+$/.test(text) || (/^\d+$/.test(text) && /^-[A-Za-z]*d$/.test(words[at - 1]?.text ?? '')))
+  // `-I` takes a value only when it is written with it: `date -uI 0101…` sets the clock.
+  && follows({ flags: 'uR', values: 'dr', long: 'utc iso-8601 rfc-3339 rfc-email universal', longValues: 'date reference', words: '-I -Idate -Ihours -Iminutes -Iseconds -Ins', operands: /^\+/ }, words, depth);
+
+/** The value of `-P` is the next word, and what is written behind the letter is more options: `-Po x f` writes `f`. @type {Rule} */
+const tree = (words, depth) => !words.some(({ text }) => /^-[A-Za-z]*(?:[IP].|L(?!\d*$))/.test(text))
+  && follows({ flags: 'adfhpsugDCJXnitr', values: 'LIP', long: 'du si dirsfirst noreport prune' }, words, depth);
+
+/** `-lgc=` and `-dm` set clocks and drivers: only `-l 5` and `-d TEMPERATURE` are read. @type {Rule} */
+const nvidia = (words, depth) => words.every(({ text }) => !/^-[A-Za-z]/.test(text) || /^-(?:L|q|d|l\d*)$/.test(text)) && !words.some(({ text }, at) => words[at - 1]?.text === '-d' && !/^[A-Z_,]+$/.test(text))
+  && follows({ flags: 'Lq', values: 'ld', long: 'query-gpu query-compute-apps format query list-gpus', max: 0 }, words, depth);
 
 /** `tar tzf a.tgz` lists. `host:a.tgz` is reached through another program. @type {Rule} */
 const tar = words => {
@@ -306,7 +340,7 @@ const COMPOSE_CALLS = {
   }
 };
 /** A project file can be an address, which is fetched with git or from a registry. @type {Rule} */
-const compose = (words, depth) => !words.some(({ text }) => /:\/\/|@[\w.-]+:/.test(text)) && follows(COMPOSE_CALLS, words, depth);
+const compose = (words, depth) => !words.some(({ text }) => /:\/\/|@[\w.-]+:|github\.com\/|\.git(?:$|#)/.test(text)) && follows(COMPOSE_CALLS, words, depth);
 /** @type {Options} */
 const DOCKER = {
   verbs: {
@@ -336,12 +370,12 @@ const RULES = new Map(Object.entries({
   // Whatever they are given, these print and do nothing else.
   ...each(`ls cat head tail wc nl tac rev cut paste tr comm join fold expand unexpand column od hexdump stat readlink realpath basename dirname pwd echo true false seq sleep expr
     cksum sum md5sum sha1sum sha224sum sha256sum sha384sum sha512sum b2sum shasum diff cmp grep egrep fgrep zgrep df du free uptime uname nproc whoami id groups who users w last lastb logname tty
-    ps pgrep pidof pstree vmstat iostat mpstat lscpu lsblk lsmod lsns lsipc lslocks lsmem lsattr findmnt locale getent printenv which whereis getfacl getcap namei runlevel getenforce sestatus sw_vers vm_stat
+    ps pgrep pstree vmstat iostat mpstat lscpu lsblk lsmod lsns lsipc lslocks lsmem lsattr findmnt locale getent printenv which whereis getfacl getcap namei runlevel getenforce sestatus sw_vers vm_stat
     dig host nslookup traceroute tracepath traceroute6 dpkg-query cd`, ANY),
-  type: { flags: 'atPpf' }, command: { flags: 'vV', needs: '-v -V' }, ulimit: only('-a'), umask: only(''), arch: only(''), env: only(''), mailq: only(''), atq: only(''), history: { max: 1, operands: /^\d+$/ },
-  // `%n` sets a variable, and `-v` too.
-  printf: words => words.length > 0 && words[0].known && !/^-|%[^A-Za-z%]*n/.test(words[0].text),
-  test, '[': bracket, find, xargs, awk, gawk: awk, mawk: awk, sed, gsed: sed, sh: shell, bash: shell, dash: shell, tar, lsof,
+  type: { flags: 'atPpf' }, command, ulimit: only('-a'), umask: only(''), arch: only(''), env: only(''), mailq: only(''), atq: only(''), history: { max: 1, operands: /^\d+$/ },
+  // `-k` kills, in one of them.
+  pidof: { flags: 'scxqz', values: 'oS' },
+  printf, test, '[': bracket, find, xargs, awk, gawk: awk, mawk: awk, sed, gsed: sed, sh: shell, bash: shell, dash: shell, tar, lsof,
   time: startsRead,
   timeout: (words, depth) => {
     const rest = operandsOf(words, { values: 'ks', long: 'preserve-status foreground' }, true);
@@ -350,28 +384,27 @@ const RULES = new Map(Object.entries({
   nice: (words, depth) => { const rest = operandsOf(words, { values: 'n', number: true }, true); return Boolean(rest) && startsRead(rest ?? [], depth); },
 
   sort: { flags: 'bdfgiMhnRrVcCmsuz', values: 'ktS', long: 'numeric-sort reverse unique human-numeric-sort version-sort general-numeric-sort ignore-case check stable', longValues: 'key field-separator' },
-  uniq: { flags: 'cduiDz', values: 'fsw', long: 'count repeated unique ignore-case', max: 1 },
+  uniq: { flags: 'cduiDz', values: 'fsw', long: 'count repeated unique ignore-case', max: 1, ordered: true },
   base64: { flags: 'dD', values: 'w', long: 'decode wrap' },
   strings: { flags: 'afo', values: 'nte' },
   file: { flags: 'biLhkzsN0', long: 'mime-type mime brief dereference mime-encoding' },
-  tree: { flags: 'adfhpsugDCJXnitr', values: 'LIP', long: 'du si dirsfirst noreport prune' },
+  tree,
   jq: { flags: 'rcnsSejaMC', long: 'raw-output compact-output null-input slurp sort-keys exit-status tab raw-input join-output ascii-output arg argjson' },
   rg: { flags: 'nilcvwFSuoHNU', values: 'getTABCm', long: 'files hidden no-ignore count line-number ignore-case files-with-matches json', longValues: 'glob type max-count' },
   zcat: { flags: '' }, bzcat: { flags: '' }, xzcat: { flags: '' },
-  unzip: { flags: 'lvZ1', needs: '-l -v -Z', max: 1 },
+  unzip: { flags: 'lvZ1', needs: '-l -v -Z', max: 1, ordered: true },
 
-  // `-I` takes a value only when it is written with it: `date -uI 0101…` sets the clock.
-  date: { flags: 'uR', values: 'dr', long: 'utc iso-8601 rfc-3339 rfc-email universal', longValues: 'date reference', words: '-I -Idate -Ihours -Iminutes -Iseconds -Ins', operands: /^\+/ },
+  date,
   hostname: { flags: 'fiIsdAay', long: 'fqdn ip-address all-ip-addresses short domain', max: 0 },
   dmesg: { flags: 'THwkxePLrut', values: 'lf', long: 'human ctime nopager notime kernel follow userspace decode reltime', longValues: 'level facility since until', max: 0 },
-  sysctl: { flags: 'aneNAX', long: 'all values names ignore', operands: /^[^=]+$/ },
+  sysctl: { flags: 'aneNAX', long: 'all values names ignore', operands: /^[^=:]+$/ },
   mount: { flags: 'l', values: 't', max: 0 },
   blkid: { flags: '' }, lspci: { flags: 'vnktmD', values: 'sd' }, lsusb: { flags: 'vt', values: 'sd' },
   // Without `-b` it reads the keyboard; macOS prints a number of times with `-l`.
   top: { flags: 'bHci1S', values: 'nduopeUEl', needs: '-b -l', max: 0 },
   lvs: { flags: 'a', values: 'o', long: 'noheadings units' }, vgs: { flags: 'a', values: 'o', long: 'noheadings units' }, pvs: { flags: 'a', values: 'o', long: 'noheadings units' },
   zpool: { verbs: each('status list', { flags: 'vxHpPLg', values: 'o', long: 'json' }) }, zfs: { verbs: each('list get', { flags: 'rHp', values: 'otdsS' }) },
-  'nvidia-smi': { flags: 'Lq', values: 'ld', long: 'query-gpu query-compute-apps format query list-gpus', max: 0 },
+  'nvidia-smi': nvidia,
   timedatectl: { long: 'no-pager all', bare: true, verbs: each('status show list-timezones timesync-status', LISTS) },
   hostnamectl: { long: 'no-pager', bare: true, verbs: { status: { max: 0 } } },
   localectl: { long: 'no-pager', bare: true, verbs: each('status list-locales', LISTS) },
@@ -436,12 +469,14 @@ const RULES = new Map(Object.entries({
   yum: { ...PACKAGE_LISTS, verbs: each('list info search repolist provides check-update', PACKAGE_LISTS) },
   apk: { verbs: each('info list version policy', { flags: 'vaIu', long: 'installed upgradable' }) },
   snap: { verbs: each('list info version services', { long: 'all' }) },
-  brew: { verbs: each('list info', { long: 'versions cask formula' }) },
+  // A file is loaded, and the name of someone else's collection is fetched.
+  brew: { verbs: each('list info', { long: 'versions cask formula', operands: /^(?!.*\.rb$)[\w@.+-]+$/ }) },
   pip: { long: 'version', bare: true, verbs: each('list show freeze check', PIP) }, pip3: { long: 'version', bare: true, verbs: each('list show freeze check', PIP) },
   npm: { flags: 'g', long: 'global version', bare: true, verbs: each('ls list outdated view', { flags: 'gla', long: 'global json long all depth', longValues: 'depth' }) },
 
-  ...each('python python2 python3 ruby gcc make psql mysql mariadb mysqld mariadbd postgres redis-server redis-cli composer yarn pnpm helm curl wget openssl rsync terraform ansible', VERSION),
-  node: only('--version', '-v'), php: only('--version', '-v', '-m', '-i'), java: only('--version', '-version'), perl: only('--version', '-v'), go: only('version'), nginx: only('-v', '-V')
+  // Not `go`, `yarn`, `pnpm` nor `composer`: they can start the version, or the plugin, that the folder names.
+  ...each('python python2 python3 ruby gcc make psql mysql mariadb mysqld mariadbd postgres redis-server redis-cli helm curl wget openssl rsync terraform ansible', VERSION),
+  node: only('--version', '-v'), php: only('--version', '-v', '-m', '-i'), java: only('--version', '-version'), perl: only('--version', '-v'), nginx: only('-v', '-V')
 }));
 
 // ── The line ──────────────────────────────────────────────────────────────────────
@@ -457,7 +492,7 @@ const PART = {
   blank: /[ \t]+/y,
   // Where output goes nowhere, and where a file is read. As words of their own: `2>&1`, `2> /dev/null`, `< f`.
   nowhere: /(?:\d?>>?|&>>?)[ \t]*\/dev\/(?:null|stdout|stderr)(?=[ \t]|$)|\d?>&[012](?=[ \t]|$)/y,
-  input: /<[ \t]*[A-Za-z0-9_./~][A-Za-z0-9_./~-]*(?=[ \t]|$)/y,
+  input: /<[ \t]*(?![./]*\/dev\/(?!(?:null|zero|u?random)(?:[ \t]|$)))[A-Za-z0-9_./~][A-Za-z0-9_./~-]*(?=[ \t]|$)/y,
   // In each of them a character can be read in one way only: two ways double the time with every one of them.
   // fish reads a backslash inside single quotes, before another one or the quote.
   single: /'((?:[^'\\]|\\(?![\\']))*)'/y,
@@ -539,6 +574,13 @@ function wordsOf(segment) {
 /** What may be set in front of a command: how it writes dates, numbers and words. */
 const HARMLESS_SETTING = /^(?:(?:LANG|LC_[A-Z]+)=[\w.@-]*|TZ=[\w/+:-]*|(?:COLUMNS|LINES)=\d*)$/;
 
+/** Programs that look at a file without opening it, or that are given something else than files. */
+const OPENS_NOTHING = setOf('ls stat lsblk lsof df du blkid findmnt readlink realpath basename dirname namei getfacl lsattr echo printf test [ find file mount');
+/** Those of `/dev` that answer the same whoever opens them. A watchdog restarts the machine once it was opened. */
+const QUIET_DEVICE = /^\/dev\/(?:null|zero|full|u?random|stdin|fd\/\d+)$/;
+/** @param {string} text */
+const isDevice = text => /^\/.*dev/.test(text) && /^\/dev(?:\/|$)/.test(path.posix.normalize(text)) && !QUIET_DEVICE.test(path.posix.normalize(text));
+
 /**
  * Whether one command only reads.
  * @param {Word[]} words
@@ -547,7 +589,8 @@ const HARMLESS_SETTING = /^(?:(?:LANG|LC_[A-Z]+)=[\w.@-]*|TZ=[\w/+:-]*|(?:COLUMN
 function readsOnly(words, depth) {
   const name = nameOf(words[0]);
   const rule = name === null ? undefined : RULES.get(name);
-  return rule !== undefined && follows(rule, words.slice(1), depth);
+  if (rule === undefined || name === null) return false;
+  return (OPENS_NOTHING.has(name) || !words.some(({ text }) => isDevice(text))) && follows(rule, words.slice(1), depth);
 }
 
 /**
@@ -596,6 +639,10 @@ const CMDLETS = setOf(`get-service get-process get-childitem get-content get-ite
   get-dnsclientserveraddress get-hotfix get-localuser get-localgroup get-localgroupmember get-scheduledtask get-scheduledtaskinfo get-acl get-filehash get-command get-module get-host get-uptime
   get-timezone test-path test-connection test-netconnection resolve-dnsname select-object sort-object measure-object group-object where-object format-table format-list format-wide out-string select-string
   convertto-json convertto-csv write-output whoami systeminfo tasklist netstat findstr dir type`);
+/** Named one by one too: to list `Win32_Product`, Windows checks every program installed with its installer, and repairs it. */
+const CLASSES = setOf(`win32_operatingsystem win32_computersystem win32_processor win32_logicaldisk win32_diskdrive win32_diskpartition win32_volume win32_physicalmemory win32_bios win32_baseboard
+  win32_service win32_process win32_startupcommand win32_networkadapter win32_networkadapterconfiguration win32_quickfixengineering win32_useraccount win32_group win32_share win32_printer
+  win32_timezone win32_videocontroller win32_environment win32_pagefileusage win32_battery win32_systemenclosure win32_pnpentity win32_systemdriver`);
 /** Words that mean the same to every shell there: no variable, no block, and nothing else between two quotes. */
 const WINDOWS_WORDS = /^[A-Za-z0-9_.,:/\\*?+=~ \t'"-]+$/;
 
@@ -614,6 +661,12 @@ export function onlyReadsOnWindows(command) {
     if (!WINDOWS_WORDS.test(line)) return false;
     if (name.toLowerCase() === 'ipconfig') return rest.length === 0 || /^\/all$/i.test(rest.join(' '));
     if (name.toLowerCase() === 'hostname') return rest.length === 0;
+    if (/^get-(?:ciminstance|wmiobject)$/i.test(name)) {
+      const classes = line.toLowerCase().match(/[\w*?]*_[\w*?]*/g) ?? [];
+      return classes.length > 0 && classes.every(each => CLASSES.has(each));
+    }
+    // `-Refresh`, or as short as PowerShell takes it, writes what it found down.
+    if (/^get-module$/i.test(name) && /[ \t]-ref/i.test(line)) return false;
     return CMDLETS.has(name.toLowerCase());
   });
 }

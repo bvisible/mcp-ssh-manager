@@ -120,11 +120,47 @@ function closingBacktick(text, start) {
  */
 
 /**
+ * The commands of a line, those of its substitutions, and those in the text a builtin or a calculation reads again
+ * (see `textReadAgain`), which are given as substitutions too.
+ * @param {string} command
+ * @returns {ShellSegments}
+ */
+export function splitShellCommand(command) {
+  const result = splitAsTyped(command);
+  if (!CAN_HIDE.test(String(command))) return result;
+  const seen = new Set();
+  let size = 0;
+  for (let read = [...result.segments, ...result.substitutions]; read.length;) {
+    /** @type {string[]} */
+    const next = [];
+    for (const body of textReadAgain(read)) {
+      if (seen.has(body)) continue;
+      seen.add(body);
+      size += body.length;
+      if (seen.size > SCRIPT_COUNT || size > SCRIPT_TEXT) {
+        result.tooDeep = true;
+        result.problem ||= TOO_MUCH;
+        return result;
+      }
+      const inner = splitAsTyped(body, 1);
+      result.tooDeep ||= inner.tooDeep;
+      result.writes.push(...inner.writes);
+      next.push(...inner.segments, ...inner.substitutions);
+      // Nothing to read in it: it is still something the line runs.
+      if (!inner.segments.length && !inner.substitutions.length) result.substitutions.push(body);
+    }
+    result.substitutions.push(...next);
+    read = next;
+  }
+  return result;
+}
+
+/**
  * @param {string} command
  * @param {number} [depth] - How many substitutions the text is already in
  * @returns {ShellSegments}
  */
-export function splitShellCommand(command, depth = 0) {
+function splitAsTyped(command, depth = 0) {
   /** @type {ShellSegments} */
   const result = { segments: [], substitutions: [], writes: [], problem: null, tooDeep: false };
   const text = String(command);
@@ -157,7 +193,7 @@ export function splitShellCommand(command, depth = 0) {
       result.problem ||= TOO_DEEP;
       return;
     }
-    const inner = splitShellCommand(body, depth + 1);
+    const inner = splitAsTyped(body, depth + 1);
     result.tooDeep ||= inner.tooDeep;
     result.substitutions.push(...inner.segments, ...inner.substitutions);
     result.writes.push(...inner.writes);
@@ -1568,6 +1604,42 @@ function trapWordsOf(words) {
   });
 }
 
+/** Builtins that run the value of an option as a command, and the option. `hash -p file name` makes `name` run `file`. */
+const RUNS_A_VALUE = new Map([['mapfile', 'C'], ['readarray', 'C'], ['compgen', 'C'], ['complete', 'C'], ['hash', 'p']]);
+
+/**
+ * The scripts a builtin is given as the value of an option: `mapfile -C 'rm x' y`.
+ * @param {string[]} words
+ * @returns {string[][]}
+ */
+function valueWordsOf(words) {
+  return commandsIn(words).flatMap(([name, ...rest]) => {
+    const letter = RUNS_A_VALUE.get(nameOf(name));
+    const at = letter ? rest.findIndex(word => word.startsWith(`-${letter}`)) : -1;
+    if (at < 0) return [];
+    const value = rest[at].length > 2 ? rest[at].slice(2) : rest[at + 1];
+    return value === undefined ? [] : [[value]];
+  });
+}
+
+/**
+ * The script a shell, or `source`, reads from a here-string: `bash <<< 'rm x'`.
+ * @param {string} segment
+ * @returns {string[][]}
+ */
+function hereScriptsOf(segment) {
+  if (!segment.includes('<<<')) return [];
+  const reads = commandsIn(wordsOfCommand(withoutRedirections(segment) ?? segment)).some(([name]) => SHELLS.has(nameOf(name)) || ['source', '.'].includes(nameOf(name)));
+  if (!reads) return [];
+  const words = wordsOfCommand(segment);
+  return words.flatMap((word, index) => {
+    const at = redirectionIn(word);
+    if (!at || !word.slice(at[0], at[1]).endsWith('<<<')) return [];
+    const script = word.slice(at[1]) || words[index + 1];
+    return script ? [[script]] : [];
+  });
+}
+
 /**
  * The scripts a command line hands to a shell, read without their quotes. `sh -c 'r""m -rf x'` runs `rm -rf x`, and
  * a pattern looking at the text as typed does not see it (GHSA-fvqx-3723-q9wg). An expansion in a word is read as
@@ -1577,7 +1649,7 @@ function trapWordsOf(words) {
  */
 const scriptsOf = segments => segments.flatMap(segment => {
   const words = wordsOfCommand(segment);
-  return [...scriptWordsOf(words), ...trapWordsOf(words)]
+  return [...scriptWordsOf(words), ...trapWordsOf(words), ...valueWordsOf(words), ...hereScriptsOf(segment)]
     .flatMap(script => /** @type {const} */ (['unquoted', 'bare']).map(kind => script.map(word => readOne(word).read[kind]).join(' ')));
 });
 
@@ -1591,6 +1663,121 @@ const scriptsLeftIn = texts => texts.flatMap(text => {
   const found = /(?:^|[ \t/])(?:(?:sh|bash|dash|zsh|ksh|ash|fish)(?:[ \t]+[-+][^ \t]+)*?[ \t]+-[A-Za-z]*c[A-Za-z]*|trap(?:[ \t]+--)?)[ \t]+(?=[^ \t])/.exec(text);
   return found ? [text.slice(found.index + found[0].length).replace(/['"]/g, '')] : [];
 });
+
+// ── Text that is read a second time ───────────────────────────────────────────────
+//
+// Quotes keep `$(…)` from running while the line is read. A calculation then reads its text again, and so does the
+// subscript of a name, which is one: `printf -v 'a[$(rm x)]' y` runs `rm x` in bash and zsh, `[ 'a[$(rm x)]' -eq 0 ]` in
+// ksh, `[[ 'a[$(rm x)]' -eq 0 ]]` in bash and ksh, and `echo $(( '$(rm x)' ))` in every shell, since a quote there does not
+// quote. An assignment keeps the text for later: `y='a[$(rm x)]'; echo $((y))`, `PS4='$(rm x)'`, `BASH_ENV='$(rm x)' bash f`.
+// What a program is given stays text: `grep '$(x)' f`, `awk '{print $(NF-1)}' f`.
+
+/** A line without both an expansion and a quote or a backslash hides nothing. */
+const CAN_HIDE = /^(?=[\s\S]*[$`])(?=[\s\S]*['"\\])/;
+/** What a second reading runs: `$(…)`, backquotes, and the `${ …; }` of ksh and bash 5.3. */
+const RUNS_WHEN_READ = /\$\(|`|\$\{[ \t\n|(]/g;
+/** Builtins that calculate one of their words, take it for a name that can have a subscript, or expand it. */
+const READS_AGAIN = new Set(['let', 'declare', 'typeset', 'local', 'export', 'readonly', 'integer', 'float', 'nameref', 'print', 'read', 'unset', 'wait',
+  'getopts', 'mapfile', 'readarray', 'shift', 'ulimit', 'set', 'compgen', 'complete', 'exit', 'return', 'break', 'continue', 'for', 'select', 'repeat', 'zformat']);
+/** Those that calculate with what a name holds, wherever the line filled it. */
+const CALCULATES = new Set(['let', 'integer', 'float', 'nameref']);
+/** Those that fill a name with a word that stands elsewhere on the line: `echo 'a[$(x)]' | read y`. */
+const FILLS = new Set(['read', 'mapfile', 'readarray', 'getopts']);
+/** What makes `test` and `[` calculate, or take a word for a name: `-eq`, `-v`. */
+const CALCULATING_TEST = /^-(?:eq|ne|lt|le|gt|ge|v|R)$/;
+/** A `printf` format whose words are all printed as they are. ksh calculates the others, and `*`. */
+const PLAIN_FORMAT = /^(?!-)(?:[^%]|%%|%[-+ #0]*\d*(?:\.\d*)?[sbcq])*$/;
+/** An array, or an element of one, given a value: `x[1]=…`, and `['a']=…` inside `x=( … )`. */
+const ELEMENT = /^(?!\[\[?$)[^=]*\[/;
+/** What starts a calculation where the shell expands: `((`, `$((`, `$[`, `${x:…}`. */
+const CALCULATION = /\(\(|\$\[|\$\{(?!#?\w+\}|[@*#?$!-]\})/;
+/** `$x['…']`: zsh reads the subscript, blanks included. */
+const SUBSCRIPT = /\$[#+=~^]*(?:[A-Za-z_]\w*|[0-9@*#?$!-])\[/;
+
+/**
+ * A text with what its quotes and backslashes hide left out: single quotes hide everything, double quotes all but `$`.
+ * @param {string} text
+ */
+const expandedPart = text => text.replace(/\\[\s\S]|'[^']*(?:'|$)|"(?:\\[\s\S]|[^"\\])*(?:"|$)/g, (part, at) => {
+  if (part[0] !== '"') return '_';
+  return part.slice(1, -1).replace(/\\[\s\S]/g, '_').replace(/(^|[^$(])\(+/g, '$1_') + (text[at - 1] === '$' ? '_' : '');
+});
+
+/**
+ * The commands in a word once its quotes are gone. Its own `$(…)` are left to the splitter, unless there is more.
+ * One after the other, so that the caller can stop: a word can hold thousands.
+ * @param {string} word
+ * @param {boolean} everything - Also what stands between quotes inside its `$(…)`: a calculation reads what they print
+ * @returns {Generator<string, void, undefined>}
+ */
+function* commandsHeldBy(word, everything) {
+  if (!CAN_HIDE.test(word)) return;
+  const { bare, unquoted } = readOne(word).read;
+  if (!everything && bare.search(RUNS_WHEN_READ) < 0) return;
+  for (const text of new Set([unquoted, bare])) {
+    const opening = new RegExp(RUNS_WHEN_READ);
+    for (let found = opening.exec(text); found; found = opening.exec(text)) {
+      const { 0: sign, index } = found;
+      const from = index + (sign === '`' ? 1 : 2);
+      const end = sign === '`' ? closingBacktick(text, from) : sign === '$(' ? closingParen(text, index + 1) : index + bracedLength(text.slice(index)) - 1;
+      // The rest of the text, when it never ends.
+      yield text.slice(from, end < 0 ? text.length : end);
+      // What stands inside is read with it. A backquote that ends a pair opens nothing.
+      if (!everything || sign === '`') opening.lastIndex = end < 0 ? text.length : end + 1;
+    }
+  }
+}
+
+/**
+ * The words of a simple command that its shell reads again, as typed, and whether it calculates with names.
+ * @param {string} segment
+ * @returns {{words: string[], calculates: boolean, fills: boolean}}
+ */
+function readAgainIn(segment) {
+  const all = splitWords(segment).map(word => word.text);
+  const words = wordsOfCommand(withoutRedirections(segment) ?? segment);
+  const commands = commandsIn(words);
+  const start = words.length - (commands.at(-1)?.length ?? 0);
+  const expanded = expandedPart(segment);
+  // `NAME=value` before the command, or for the one that `env` starts.
+  const own = new Set(words.slice(0, start).filter(word => ASSIGNMENT.test(word)));
+  let calculates = CALCULATION.test(expanded);
+  let fills = FUNCTION_HEAD.test(segment.trim());
+  let whole = calculates || SUBSCRIPT.test(expanded);
+  /** @type {Map<string, string>} */
+  const known = new Map();
+  const unquoted = word => known.get(word) ?? known.set(word, readOne(word).read.unquoted).get(word) ?? '';
+  for (const [first, ...rest] of commands) {
+    const read = readOne(first).read;
+    for (const name of new Set([nameOf(first), nameOf(read.unquoted), nameOf(read.bare)])) {
+      const counts = CALCULATES.has(name)
+        || (READS_AGAIN.has(name) && !FILLS.has(name) && rest.some(word => /^-[A-Za-z]*[inEF]/.test(unquoted(word))))
+        || (['test', '[', '[['].includes(name) && rest.some(word => /^\$\w+$/.test(word) || CALCULATING_TEST.test(unquoted(word))))
+        || (name === 'printf' && (!PLAIN_FORMAT.test(unquoted(rest[0] ?? '')) || /[$`]/.test(expandedPart(rest[0] ?? ''))));
+      calculates ||= counts;
+      whole ||= counts || READS_AGAIN.has(name) || ELEMENT.test(first);
+      fills ||= FILLS.has(name);
+      // `bash -c 'script' args`: the script calculates with them.
+      const script = SHELLS.has(name) ? rest.findIndex(word => /^-[A-Za-z]*c[A-Za-z]*$/.test(word)) : -1;
+      if (script >= 0) for (const word of rest.slice(script + 2)) own.add(word);
+    }
+  }
+  return { words: whole ? all : [...own], calculates, fills };
+}
+
+/**
+ * The commands in the quoted text that the commands of a line read a second time.
+ * @param {string[]} segments - The commands, as typed
+ * @returns {Generator<string, void, undefined>}
+ */
+function* textReadAgain(segments) {
+  const read = segments.map(segment => ({ segment, ...readAgainIn(segment) }));
+  // A name that the line fills from elsewhere, and a word that a function is called with, can hold any text of the line.
+  const anywhere = read.some(each => each.calculates) && read.some(each => each.fills || SUBSTITUTION.test(expandedPart(each.segment)));
+  for (const { segment, words, calculates } of read) {
+    for (const word of anywhere ? splitWords(segment).map(each => each.text) : words) yield* commandsHeldBy(word, anywhere || calculates);
+  }
+}
 
 /** How many commands that launchers start are followed in one simple command. */
 const LAUNCHED_LIMIT = 64;

@@ -5,7 +5,17 @@ All notable changes to MCP SSH Manager will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [4.10.0] - 2026-12-31
+
+### Security
+
+- **`restricted` let a command hidden in quoted text run**
+  ([GHSA-p5gf-4c5c-7r7w](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-p5gf-4c5c-7r7w)). A shell reads some text a
+  second time, and runs the `$(…)` in it although it stands between single quotes: `ls $[ '$(touch x)' ]` in bash and zsh,
+  `ls $HOME['$(touch x)']` in zsh, `printf -v 'a[$(touch x)]' y` in bash. That text is checked like the command it can run. Text given
+  to a program stays text: `grep '$(x)' f` and `awk '{print $(NF-1)}' f` work as before.
+- `readonly` and approval of destructive commands missed the same commands, and more ways to write them (`[[ … -eq … ]]`, `let`,
+  `declare`, `PS4`). They also read now what `mapfile -C`, `complete -C` or `hash -p` start, and the script of `bash <<< '…'`.
 
 ### Added
 

@@ -53,6 +53,13 @@ Where some shells start a second command and others do not, that command has to 
 `ls &`, then `touch x`. With nothing behind it, `ls &>/dev/null` is `ls` to all of them and passes. Up to 4.9.0 only the
 first reading was checked ([GHSA-mcgc-94j8-mw95](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-mcgc-94j8-mw95)).
 
+Quotes hold only while a line is read. A shell reads some text a second time, as a calculation, a subscript or the name of a
+variable, and runs the `$(…)` and backticks in it: `ls $[ '$(touch x)' ]` in bash and zsh, `ls $HOME['$(touch x)']` in zsh,
+`printf -v 'a[$(touch x)]' y` in bash. Such a line is refused. Text given to a program stays text, and passes:
+`grep '$(x)' f`, `awk '{print $(NF-1)}' f`, `printf '%s\n' '$(x)'`. Up to 4.9.1 the text between quotes was not looked at
+([GHSA-p5gf-4c5c-7r7w](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-p5gf-4c5c-7r7w)). `readonly` and approval
+judge the command found there: `[[ 'a[$(date)]' -eq 0 ]]` passes, and the same line with `touch x` does not.
+
 A comment is a `#` that starts a word, up to the end of its line. It is not part of
 the command it follows, so `ls -l # list; all` is one command, `ls -l`, and an
 apostrophe or a backslash in a comment changes nothing. Up to 4.3.2 comments were
@@ -510,6 +517,8 @@ Good to know:
 - **Reading is not harmless.** `cat ~/.ssh/id_ed25519` and `printenv` are reads. Give the account only what it may see.
 - **A read trusts the server.** `ls` runs the `ls` of that machine, `service x status` the script of that service, `git status` the
   settings of that repository.
+- **A read can leave a trace of its own.** `git status` refreshes the index of the repository, `apt-cache` and `blkid` their cache,
+  `iptables -L` can load a kernel module. These run without asking.
 - The mode of the server is checked first: `readonly` and `restricted` refuse what they refuse, whatever the approval.
 - An engine older than 4.10.0 does not know this choice, and asks for everything.
 
