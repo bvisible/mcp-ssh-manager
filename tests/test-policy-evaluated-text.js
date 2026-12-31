@@ -104,14 +104,16 @@ const startedBy = ({ name, file }, lines) => new Promise((resolve, reject) => {
 
 // Reading a line twice must not cost its square: these took 0.5 s when each word was read once per command around it.
 const long = ["printf -v 'a[" + '$('.repeat(6000) + "]' y", "printf -v 'a[" + '$('.repeat(6000) + 'x' + ')'.repeat(6000) + "]' y", `${'env '.repeat(5000)}printf -v ${A} y`,
-  "printf -v 'a[$(x)]' y; ".repeat(1000), "bash <<< 'x$y' ".repeat(1300)];
+  "printf -v 'a[$(x)]' y; ".repeat(1000), "bash <<< 'x$y' ".repeat(1300),
+  // Short on purpose: a `0` that could be a flag or a width doubled the time with each word of the format.
+  `printf '${'%0b'.repeat(28)}%' ${T}`];
 const slow = long.filter(line => [restricted, readonly, asks, asksUnlessRead].some(judge => {
   const start = performance.now();
   judge(line);
   return performance.now() - start > 2000;
 }));
 if (slow.length) failures.push(`took more than 2 s: ${slow.map(line => `${line.slice(0, 40)}… (${line.length})`).join(', ')}`);
-else ok(`${long.length} lines of 20,000 characters are judged in time`);
+else ok(`${long.length} lines made to be slow are judged in time`);
 
 let seed = Number(process.env.EVALUATED_SEED ?? 1);
 const random = below => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >> 8) % below; };

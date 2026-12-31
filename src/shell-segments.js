@@ -1685,8 +1685,11 @@ const CALCULATES = new Set(['let', 'integer', 'float', 'nameref']);
 const FILLS = new Set(['read', 'mapfile', 'readarray', 'getopts']);
 /** What makes `test` and `[` calculate, or take a word for a name: `-eq`, `-v`. */
 const CALCULATING_TEST = /^-(?:eq|ne|lt|le|gt|ge|v|R)$/;
-/** A `printf` format whose words are all printed as they are. ksh calculates the others, and `*`. */
-const PLAIN_FORMAT = /^(?!-)(?:[^%]|%%|%[-+ #0]*\d*(?:\.\d*)?[sbcq])*$/;
+/**
+ * A `printf` format whose words are all printed as they are. ksh calculates the others, and `*`.
+ * A leading `0` is a flag, never the width: taken for either, it doubled the time with each word.
+ */
+const PLAIN_FORMAT = /^(?!-)(?:[^%]|%%|%[-+ #0]*(?:[1-9]\d*)?(?:\.\d*)?[sbcq])*$/;
 /** An array, or an element of one, given a value: `x[1]=…`, and `['a']=…` inside `x=( … )`. */
 const ELEMENT = /^(?!\[\[?$)[^=]*\[/;
 /** What starts a calculation where the shell expands: `((`, `$((`, `$[`, `${x:…}`. */
