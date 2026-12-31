@@ -107,8 +107,9 @@ In `compose.yaml`, add that user and use the paths of its home. In the gateway, 
 
 - **The folder holds everything**: servers, passwords, and the key that decrypts them, since a container has no keychain.
   Whoever can read it can use your servers. Back it up as you would a password.
-- **If the agent can reach the Docker host itself**, set that server's approval to *always*. A command run there as root, or
-  by a member of the `docker` group, can read the link in the logs, and so approve its own requests.
+- **If the agent can reach the Docker host itself**, set that server's approval to *Every request*. A command run there as root, or
+  by a member of the `docker` group, can read the link in the logs, and so approve its own requests. *Everything but reads* is not
+  enough there: `docker logs` is a read.
 - **When the control plane is stopped**, commands that need an approval are refused. The others run as usual.
 - **Gateways have a time limit of their own**, often 60 seconds, while an approval waits up to 120. Raise the gateway's limit
   above 120 seconds plus the time your commands take (in MCPHub, `options.timeout` of the server, in milliseconds), or give

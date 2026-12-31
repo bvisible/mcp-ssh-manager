@@ -171,8 +171,8 @@ keeps you able to go back at every step:
    mutating tool; `restricted` runs only commands matching your allow patterns.
    Both already existed in 3.8 — see [SECURITY_MODES.md](SECURITY_MODES.md).
 5. **Require your approval where it matters.** **Servers → the server →
-   Approval → destructive** (or **always**). The agent pauses until you decide,
-   seeing the command in full. When approval is required and the application is
+   Approval → Destructive requests** (or **Everything but reads**, or **Every
+   request**). The agent pauses until you decide, seeing the command in full. When approval is required and the application is
    not open, the request is **refused**, never let through.
 6. **Keep a record.** The **Activity** screen shows what ran and what you
    decided; `AUDIT_LOG` per server writes it to a file as well.

@@ -79,7 +79,7 @@ export interface ServerConfig {
   accounts?: ServerAccount[];
   /** SSH Manager additions, absent from TransHub's model. */
   mode?: 'unrestricted' | 'readonly' | 'restricted';
-  approval?: 'never' | 'destructive' | 'always';
+  approval?: 'never' | 'destructive' | 'except-reads' | 'always';
   description?: string;
   proxyJump?: string;
   proxyCommand?: string;

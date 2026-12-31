@@ -48,8 +48,8 @@ the task, because they will believe it held.
 
 ## Approval, and waiting
 
-When a server is set to `destructive` or `always` approval, the engine pauses and
-asks a human before running. From your side the call simply takes longer — that
+When a server is set to `destructive`, `except-reads` or `always` approval, the
+engine pauses and asks a human before running what that choice covers. From your side the call simply takes longer — that
 is expected, and it is what the operator wanted.
 
 If it comes back **"Refused by the operator"**, do not run a variation of the

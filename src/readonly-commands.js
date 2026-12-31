@@ -275,7 +275,8 @@ const BY_OPTIONS = new Map(Object.entries({
   hostnamectl: words => { const [verb = '', value] = optionsOf(words).operands; return verb.startsWith('set-') || (value !== undefined && verb !== 'status'); },
   timedatectl: words => (optionsOf(words).operands[0] ?? '').startsWith('set-'),
   localectl: words => (optionsOf(words).operands[0] ?? '').startsWith('set-'),
-  date: words => has(optionsOf(words, 'dfrvz', ['--date', '--file', '--reference']), 's', ['--set']),
+  // `-Iseconds` is one option with its value, not `-s` behind other letters.
+  date: words => has(optionsOf(words.filter(word => !/^-I(?:date|hours|minutes|seconds|ns)$/.test(word)), 'dfrvz', ['--date', '--file', '--reference']), 's', ['--set']),
   wipefs: words => has(optionsOf(words, 'ot'), 'ao', ['--all', '--offset']),
   fdisk: words => !has(optionsOf(words), 'lsV', ['--list']),
   parted: words => !has(optionsOf(words), 'lv', ['--list']) && !words.includes('print'),

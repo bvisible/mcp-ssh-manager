@@ -87,8 +87,9 @@ function testModes() {
     'a state-changing tool is destructive whatever its arguments');
   ok('never / destructive / always each behave as named');
 
-  assert.deepStrictEqual([...VALID_APPROVAL_MODES].sort(), ['always', 'destructive', 'never']);
-  ok('the mode list is exactly the three documented values');
+  // `except-reads` has a file of its own: test-approval-reads.js.
+  assert.deepStrictEqual([...VALID_APPROVAL_MODES].sort(), ['always', 'destructive', 'except-reads', 'never']);
+  ok('the mode list is exactly the four documented values');
 }
 
 function testDestructiveClassification() {

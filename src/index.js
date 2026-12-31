@@ -322,7 +322,7 @@ async function applyServerPolicy(serverName, toolName, args, command) {
 
   // Servers without approval retain the headless v3 path. Once approval is
   // enabled, an unavailable interface cannot count as the operator saying yes.
-  if (needsApproval(serverConfig, readOnlyAction ? `${toolName}:read` : toolName, command)) {
+  if (needsApproval(serverConfig, readOnlyAction ? `${toolName}:read` : toolName, command, args)) {
     const decision = isControlPlaneListening()
       ? await requestDecision(buildRequest(serverConfig, toolName, sanitize(args), command),
         { signal: toolContext.getStore()?.signal })

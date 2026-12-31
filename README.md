@@ -221,8 +221,15 @@ The agent pauses and waits. You see the machine, the user, the tool, and the com
 Approval is switched on **from the interface, per server** — not from a file:
 
 ```
-Servers → the server → Approval → never (default) | destructive | always
+Servers → the server → Approval → Off (default) | Destructive requests | Everything but reads | Every request
 ```
+
+| Choice | What waits for you |
+|---|---|
+| **Off** | Nothing |
+| **Destructive requests** | A short list: `rm`, `systemctl stop`, an upload, a deployment, a tunnel… Everything else runs |
+| **Everything but reads** | Everything that is not recognized as a read: a write, a script, a program or an option it does not know. `df -h`, `journalctl -u nginx`, `docker ps \| grep web` run at once ([what counts as a read](docs/SECURITY_MODES.md#approval-for-everything-but-reads)) |
+| **Every request** | Every request that reaches a server |
 
 Approval is stored in the vault and cannot be overridden by `.env` or process
 variables. Editing connection details preserves it. This prevents accidental
@@ -375,7 +382,7 @@ The agent is told why and which tool to use instead (`ssh_execute`, `ssh_upload`
 ## Questions people ask
 
 **Can I let an AI agent SSH into my servers safely?**
-Yes, if you decide how far it can go. Per server you can make it read-only, allow only commands that match a pattern, or hold every request (or only the destructive ones) until you approve it in the control plane; credentials can live in an encrypted vault instead of a clear-text `.env`; and every command and decision is logged. See [Safe by default](#safe-by-default).
+Yes, if you decide how far it can go. Per server you can make it read-only, allow only commands that match a pattern, or hold every request (or only the destructive ones, or all but the reads) until you approve it in the control plane; credentials can live in an encrypted vault instead of a clear-text `.env`; and every command and decision is logged. See [Safe by default](#safe-by-default).
 
 **How do I use Claude Code or Codex with SSH?**
 `npm install -g mcp-ssh-manager`, add a server with `ssh-manager server add`, then `claude mcp add ssh-manager mcp-ssh-manager`. Codex is [set up here](#up-and-running-with-npm). Then ask in plain words: *"why is production slow?"*, *"tail the nginx error log on staging"*.

@@ -65,7 +65,7 @@ export function declaredOutsideVault(loader, held) {
  * @property {string} [transferRoot] The only folder the local side of ssh_download, ssh_upload and ssh_sync may use. Unset: no limit in unrestricted mode, and ~/.ssh-manager/transfers for ssh_download in readonly and restricted mode.
  * @property {boolean} [announceAgent] Send AI_AGENT=mcp-ssh-manager on each command channel. Unset defers to SSH_MANAGER_ANNOUNCE_AGENT (off by default); false keeps a host silent even when that is on.
  * @property {string} [mode] Security mode: `unrestricted`, `readonly` or `restricted`.
- * @property {string} [approval] Human approval mode: `never`, `destructive` or `always`.
+ * @property {string} [approval] Human approval mode: `never`, `destructive`, `except-reads` or `always`.
  * @property {string[]} [allowPatterns] Regex sources allowed in `restricted` mode.
  * @property {string[]} [denyPatterns] Regex sources always refused.
  * @property {string} [auditLog] Path to a per-server audit log.

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Approval has a fourth choice, *Everything but reads*** (discussion #262, asked for by @rortonuk). Commands recognized as reads run
+  at once (`df -h`, `journalctl -u nginx`, `docker ps | grep web`). Everything else waits for you: a write, a script, a program or an
+  option it does not know. It is off until you choose it on a server, and the three other choices are unchanged.
+  [What counts as a read](docs/SECURITY_MODES.md#approval-for-everything-but-reads).
+
+### Fixed
+
+- `readonly` refused `date -Iseconds`, taking its `s` for the option that sets the clock.
+
 ## [4.9.1] - 2026-12-31
 
 ### Security

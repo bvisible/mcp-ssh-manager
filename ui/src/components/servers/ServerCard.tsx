@@ -221,7 +221,7 @@ function ServerProtection({ server }: { server: ServerConfig }) {
   useLocale();
   const approval = server.approval ?? 'never';
   const chip = 'inline-flex h-6 min-w-0 items-center gap-1 rounded-md px-2 text-xs whitespace-nowrap'
-  const asks = approval === 'always' ? tr("Approval: every request") : tr("Approval: destructive")
+  const asks = approval === 'always' ? tr("Approval: every request") : approval === 'except-reads' ? tr("Approval: all but reads") : tr("Approval: destructive")
   // In a narrow row it gives way after the address, never by breaking a line out of its colour.
   return <div className="flex min-w-0 shrink-[0.3] flex-wrap items-center gap-1.5">
     {server.mode === 'readonly'

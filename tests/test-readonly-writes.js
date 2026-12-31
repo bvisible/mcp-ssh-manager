@@ -83,6 +83,9 @@ const kept = (name, rest) => KEPT.map(line => line.replace('A', name[0]).replace
 check('a dollar that some shells keep in front of quotes', [...kept('touch', 'v'), ...kept('rm', 'v')], readonly, false);
 check('here-documents whose lines join once they are expanded', ['sh <<E\nto\\\\$@\nuch v\nE', "ls # it's\nsh <<E\nto\\\\$@\nuch v\nE", 'sh <<E\nto\\\\${u}\nuch v\nE'], readonly, false);
 check('approval asks about it too', kept('rm', '-rf v').filter(line => line.includes('-rf')), line => needsApproval({ name: 'a', approval: 'destructive' }, 'ssh_execute', line), true);
+// `-Iseconds` is a way to write the date, not `-s` behind other letters. Refused from 4.8.0 to 4.9.0.
+check('the date, written with its hours or seconds', ['date -Iseconds', 'date -Iminutes', 'date -Ihours', 'date -Ins', 'date -u -Iseconds'], readonly, true);
+check('and the clock is still not set', ['date -Iseconds -s 2020-01-01', 'date -us 2020-01-01', 'date -Is 010112002027'], readonly, false);
 check('such quotes where nothing is written', ["sh -c $'echo it\\'s fine'", 'eval echo $"a"', "bash -c $'grep -E \"touch\" f\\nls'", "eval printf $'%s\\n' x", 'echo to$""@uch', "echo $'touch\\tx'"], readonly, true);
 check('scripts and names that only read', ["trap 'echo bye' EXIT; ls", 'trap - INT', "x=$(date); trap 'echo $x' EXIT", "cat <<E\nit's\nE\nsh -c 'grep touch f'", "cat <<E\nit's\nE\nc=ls; $c -l", '2>/dev/null c=ls; $c v', "c=ls; eval '$c -l'",
   'case $1 in install) echo a;; *) ls;; esac', "case x in 'cp') echo b;; esac", 'man trap', 'grep eval f'], readonly, true);

@@ -128,7 +128,7 @@ export function WaitingPage() {
           // This screen used to explain where approval is configured and then
           // leave you to find it. Saying "it is set on the server" to somebody
           // looking at an empty queue is an instruction with no door attached.
-          hint={tr("Nothing pauses here until you ask it to. Open a server, set Approval to destructive or always, and its agent will stop and wait for you before acting.")}
+          hint={tr("Nothing pauses here until you ask it to. Open a server, turn Approval on, and its agent will stop and wait for you before acting.")}
           action={
             <Button size="sm" onClick={() => setView('servers')}>
               <ShieldCheck className="h-3.5 w-3.5" />{tr("Set it up on a server")}</Button>

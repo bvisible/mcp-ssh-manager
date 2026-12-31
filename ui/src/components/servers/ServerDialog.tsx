@@ -91,12 +91,14 @@ export function ServerDialog({ server, prefill, onClose, onSaved }: {
                 <option value="unrestricted">{tr("Unrestricted")}</option><option value="readonly">{tr("Read only")}</option><option value="restricted">{tr("Restricted")}</option>
               </select></Field>
               <Field label={tr("Approval")}><select className={selectClass} value={draft.approval ?? 'never'} onChange={e => set('approval', e.target.value as ServerConfig['approval'])}>
-                <option value="never">{tr("Off")}</option><option value="destructive">{tr("Destructive requests")}</option><option value="always">{tr("Every request")}</option>
+                <option value="never">{tr("Off")}</option><option value="destructive">{tr("Destructive requests")}</option><option value="except-reads">{tr("Everything but reads")}</option><option value="always">{tr("Every request")}</option>
               </select></Field>
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">{draft.approval && draft.approval !== 'never'
               ? tr("Requests needing approval wait for you. If the control plane is unavailable, they are refused.")
               : tr("Agents can work without this interface. Turn on approval when you want to review their requests.")}</p>
+            {draft.approval === 'except-reads' && <p className="text-xs leading-relaxed text-muted-foreground">
+              {tr("Commands recognized as reads run without asking: status, logs, files. Anything that writes, any script and any command it does not know waits for you.")}</p>}
             {draft.mode === 'readonly' && <p className="text-xs leading-relaxed text-muted-foreground">
               {tr("Read only refuses the tools and the common commands that change something. It is a guard rail, not a guarantee: a script or a program can still write. Use an account that cannot write when you need certainty.")}</p>}
             {draft.mode === 'restricted' && <>

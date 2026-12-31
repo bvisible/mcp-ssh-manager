@@ -25,8 +25,9 @@ import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
 import fs from 'fs';
-import { READONLY_BLOCKED_TOOLS, COMMAND_BEARING_TOOLS } from './policy.js';
+import { READONLY_BLOCKED_TOOLS, COMMAND_BEARING_TOOLS, evaluatePolicy } from './policy.js';
 import { powershellReadings } from './powershell-reading.js';
+import { onlyReads, onlyReadsOnWindows } from './reading-commands.js';
 import { commandReadings } from './shell-segments.js';
 import { logger } from './logger.js';
 
@@ -34,10 +35,19 @@ import { logger } from './logger.js';
 const ASK_NEVER = 'never';
 /** Ask only for actions that change or destroy remote state. */
 const ASK_DESTRUCTIVE = 'destructive';
+/** Ask for everything but what is known to read: a program nobody knows asks. */
+const ASK_EXCEPT_READS = 'except-reads';
 /** Ask for everything that reaches a machine. */
 const ASK_ALWAYS = 'always';
 
-export const VALID_APPROVAL_MODES = new Set([ASK_NEVER, ASK_DESTRUCTIVE, ASK_ALWAYS]);
+export const VALID_APPROVAL_MODES = new Set([ASK_NEVER, ASK_DESTRUCTIVE, ASK_EXCEPT_READS, ASK_ALWAYS]);
+
+// The tools that `except-reads` lets run, with the reading actions of the tools that also change something. A tool
+// that is not here asks, so a new one has to be placed. A download is not: it writes a file on this machine.
+const READING_TOOLS = new Set([
+  'ssh_health_check', 'ssh_service_status', 'ssh_monitor', 'ssh_tail', 'ssh_db_list', 'ssh_db_query', 'ssh_backup_list',
+  'ssh_session_start', 'ssh_connection_status', 'ssh_process_manager:read', 'ssh_alert_setup:read', 'ssh_key_manage:read',
+]);
 
 // These operations inspect local state or release resources that are already
 // open. Closing a connection must remain possible when the approval UI is gone.
@@ -168,16 +178,41 @@ export function isDestructive(toolName, command, platform) {
 }
 
 /**
+ * Is this action known to read, and nothing else?
+ *
+ * The opposite question from `isDestructive`, with the opposite answer to what nobody knows: here it is no.
+ * @param {any} serverConfig - Resolved server config
+ * @param {string} toolName - MCP tool name
+ * @param {string} [command] - Command string
+ * @param {any} [args] - The tool arguments
+ * @returns {boolean}
+ */
+function isKnownRead(serverConfig, toolName, command, args) {
+  if (READING_TOOLS.has(toolName)) return true;
+  // As root, even a read is worth a look: it reaches every file of the machine.
+  if (!COMMAND_BEARING_TOOLS.has(toolName) || toolName === 'ssh_execute_sudo' || typeof command !== 'string') return false;
+  // A job that is left running writes its output to a file on the server.
+  if (args?.background) return false;
+  const platform = serverConfig?.platform;
+  const reads = String(platform).toLowerCase() === 'windows' ? onlyReadsOnWindows : onlyReads;
+  // What the other lists refuse is no read either, should the two ever disagree.
+  return reads(command) && !isDestructive(toolName, command, platform)
+    && evaluatePolicy({ name: ASK_EXCEPT_READS, mode: 'readonly', platform }, toolName, command).allowed;
+}
+
+/**
  * Does this action need a human's decision?
  * @param {any} serverConfig - Resolved server config
  * @param {string} toolName - MCP tool name
  * @param {string} [command] - Command string
+ * @param {any} [args] - The tool arguments
  * @returns {boolean} True when approval must be requested
  */
-export function needsApproval(serverConfig, toolName, command) {
+export function needsApproval(serverConfig, toolName, command, args) {
   const mode = approvalMode(serverConfig);
   if (mode === ASK_NEVER) return false;
   if (mode === ASK_ALWAYS) return true;
+  if (mode === ASK_EXCEPT_READS) return !isKnownRead(serverConfig, toolName, command, args);
   return isDestructive(toolName, command, serverConfig?.platform);
 }
 

@@ -483,6 +483,36 @@ On PostgreSQL, a function that runs a query given as text (`crosstab`, `connectb
 `ts_rewrite`, `xpath_table`) is accepted only when each argument is a plain literal, so that the text it runs is
 checked too. Before 4.5.1 it was not ([GHSA-f7v3-cqp6-jrxw](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-f7v3-cqp6-jrxw)).
 
+## Approval for everything but reads
+
+**Servers → the server → Approval → Everything but reads** (`except-reads` in the vault, since 4.10.0) is the other way round from
+*Destructive requests*. That choice lists what asks, so a command it does not know runs. This one lists what runs, so a command it
+does not know asks: `./deploy.sh`, `python3 fix.py`, a program that is not in the list, an option that is not in it.
+
+Runs without asking:
+
+- the tools that only read: `ssh_health_check`, `ssh_service_status`, `ssh_monitor`, `ssh_tail`, `ssh_db_list`, `ssh_db_query`,
+  `ssh_backup_list`, and the reading actions of `ssh_process_manager`, `ssh_alert_setup` and `ssh_key_manage`;
+- a command line whose **every** command is a known read, with known options: files and text (`ls`, `cat`, `grep`, `find`, `sort`,
+  `awk`, `sed` without `-i`), the state of the machine (`df`, `free`, `ps`, `ss`, `ip addr`), services and logs (`systemctl status`,
+  `journalctl`), containers (`docker ps`, `docker logs`, `kubectl get`), `git status` and `git log`, lists of packages. Behind
+  `docker exec`, `kubectl exec`, `sh -c`, `timeout` or `xargs`, the command inside is read the same way. On a `windows` server, the list
+  names PowerShell commands one by one (`Get-Service`, `Get-Process`, `Get-Content`…), piped or not into `Select-Object`,
+  `Where-Object Status -eq Running`, `Sort-Object` or `Format-Table`; a line with a `{…}` block, a `(…)` or a variable asks.
+
+Asks, among others: `systemctl restart`, `sed -i`, `sort -o`, `find -delete`, `journalctl --vacuum-time`, `ssh_download` (it writes a
+file on your computer), anything as root (`sudo`, `ssh_execute_sudo`), a job in the background, `curl` and `wget`, a command built by
+another one (`$(…)`, backticks), an output sent to a file, a name of a program given by a variable.
+
+Good to know:
+
+- **It asks too often rather than too little.** A read it does not know costs one question. If one comes back every day, open an issue.
+- **Reading is not harmless.** `cat ~/.ssh/id_ed25519` and `printenv` are reads. Give the account only what it may see.
+- **A read trusts the server.** `ls` runs the `ls` of that machine, `service x status` the script of that service, `git status` the
+  settings of that repository.
+- The mode of the server is checked first: `readonly` and `restricted` refuse what they refuse, whatever the approval.
+- An engine older than 4.10.0 does not know this choice, and asks for everything.
+
 ## Limitations
 
 - **Not a sandbox.** Once a command is allowed, it runs with the full
