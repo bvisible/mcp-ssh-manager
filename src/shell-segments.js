@@ -47,6 +47,11 @@ const HARMLESS_WRITE_TARGETS = new Set(['/dev/null', '/dev/stdout', '/dev/stderr
 const CUT_IN_TWO = 'a backslash that ends a line inside a word or an operator, which the shell removes before reading';
 const TOO_DEEP = 'substitutions or ${…} nested deeper than they are read';
 const TOO_MUCH = 'more text to read than the checks go through';
+const LAST_ARGUMENT = 'the parameter $_, which holds the last argument of the command before it';
+/** `$_`, also with an operator (`${_:0}`, `${!_}`, `${_@P}`) and inside another expansion (`${x:+$_}`). */
+const USES_LAST_ARGUMENT = /\$(?:_(?![A-Za-z0-9_])|\{(?:\([^()]{0,32}\))?[!#~=^+]{0,3}_[[}:=+?#%/^,@*~-])/;
+/** Where a word holds `$name` or `$(…)`, in `marked`. No command line holds this character. */
+const ANY_TEXT = '\0';
 /** `$(…)` in `$(…)`, or `${…}` in `${…}`, that are followed. */
 const NESTING_LIMIT = 32;
 /** `${name}`, `${#name}`, `${1}`, `${@}`: a parameter, and nothing the shell reads further. */
@@ -539,8 +544,9 @@ function joinLines(text) {
  *
  * @param {string} original - One word of a segment, as `splitShellCommand` returned it
  * @param {number} [depth] - How many `${…}` the word is already in
- * @returns {{read: Reading, opened: Reading, grouped: boolean, unreadable: string|null, guessed: string|null, braces: boolean}}
+ * @returns {{read: Reading, opened: Reading, marked: string, grouped: boolean, unreadable: string|null, guessed: string|null, braces: boolean}}
  *   `read`: the readings of the word (see Reading);
+ *   `marked`: without quotes, and with `ANY_TEXT` where a name or a `$(…)` stands for a text;
  *   `opened`: the same, with every unquoted `(`, `)`, `{` and `}` read as a blank;
  *   `grouped`: whether the word holds one of them, after which a command can start;
  *   `unreadable`: the first thing found that no reading follows (`$_`, a glob qualifier);
@@ -553,6 +559,7 @@ function readOne(original, depth = 0) {
   const read = { unquoted: '', bare: '', spaced: '', defaulted: '', split: '' };
   /** @type {Reading} */
   const opened = { unquoted: '', bare: '', spaced: '', defaulted: '', split: '' };
+  let marked = '';
   let grouped = false;
   let braces = false;
   // Inside a brace expansion, whose braces open no group: `(r{m,} x)` runs `rm`.
@@ -565,10 +572,12 @@ function readOne(original, depth = 0) {
   /** @param {string} s */
   const plain = s => {
     for (const reading of [read, opened]) for (const kind of READINGS) reading[kind] += s;
+    marked += s;
   };
   /** @param {string} s */
   const expansion = s => {
     const blank = s === '$IFS' || s === '${IFS}';
+    marked += ANY_TEXT;
     for (const reading of [read, opened]) {
       reading.unquoted += s;
       reading.spaced += ' ';
@@ -582,7 +591,7 @@ function readOne(original, depth = 0) {
    * @param {string} name
    */
   const classify = name => {
-    if (name.replace(/^#/, '') === '_') unreadable ||= 'the parameter $_, which holds the last argument of the command before it';
+    if (name.replace(/^#/, '') === '_') unreadable ||= LAST_ARGUMENT;
   };
 
   for (let i = 0; i < text.length;) {
@@ -625,6 +634,7 @@ function readOne(original, depth = 0) {
       if (rest[1] === '{') {
         guessed ||= 'a ${…} with an operator or a word in it, which can stand for any text';
         const length = bracedLength(rest);
+        if (depth === 0 && USES_LAST_ARGUMENT.test(rest.slice(0, length))) unreadable ||= LAST_ARGUMENT;
         // ${name:-word}, ${name-word}, ${name:=word}, ${name=word}: the word, when the name is unset.
         const fallback = /^\$\{[A-Za-z_][A-Za-z0-9_]*:?[-=]([\s\S]*)\}$/.exec(rest.slice(0, length));
         if (fallback && depth >= NESTING_LIMIT) unreadable = TOO_DEEP;
@@ -702,7 +712,7 @@ function readOne(original, depth = 0) {
     plain(ch);
     i++;
   }
-  return { read, opened, grouped, unreadable, guessed, braces };
+  return { read, opened, marked, grouped, unreadable, guessed, braces };
 }
 
 /**
@@ -1941,6 +1951,11 @@ const READS_AGAIN = new Set(['let', 'declare', 'typeset', 'local', 'export', 're
 const CALCULATES = new Set(['let', 'integer', 'float', 'nameref']);
 /** Those that fill a name with a word that stands elsewhere on the line: `echo 'a[$(x)]' | read y`. */
 const FILLS = new Set(['read', 'mapfile', 'readarray', 'getopts']);
+/**
+ * Those that leave a word in an array of bash: `DIRSTACK`, `BASH_ALIASES`, `BASH_CMDS`. `[[ … =~ … ]]` leaves one in `BASH_REMATCH`,
+ * and every command leaves its last one in `_`.
+ */
+const KEEPS = new Set(['pushd', 'alias', 'hash']);
 /** What makes `test` and `[` calculate, or take a word for a name: `-eq`, `-v`. */
 const CALCULATING_TEST = /^-(?:eq|ne|lt|le|gt|ge|v|R)$/;
 /**
@@ -1965,15 +1980,47 @@ const expandedPart = text => text.replace(/\\[\s\S]|'[^']*(?:'|$)|"(?:\\[\s\S]|[
 });
 
 /**
+ * Whether a text, read as a calculation, can reach a `$(…)`: bash and ksh only run the one in a subscript, `a[$(x)]`.
+ * `{print $(NF-1)}`, `$(x)` and `a[1] $(x)` hold none. A name can hold the bracket, `"$p"'$(x)]'`, or the `$`: `"a[$p(x)]"`.
+ * @param {string} text - `marked`, see `readOne`, or what a command prints
+ */
+function runsInSubscript(text) {
+  const marked = text.replace(/\[[\w ]*\]/g, '');
+  const from = marked.search(/[\w\]]\[/);
+  if (from >= 0 && marked.slice(from).search(RUNS_WHEN_READ) >= 0) return true;
+  if (!marked.includes(ANY_TEXT)) return false;
+  let name = false;
+  let inside = false;
+  // Whether something that runs was seen: the next bracket then closes what the name before it opened.
+  let runs = false;
+  for (const [sign] of marked.matchAll(/[[\]`]|\0\(?|\$\(|\$\{[ \t\n|(]/g)) {
+    if (sign === '[') inside = true;
+    else if (sign === ']') {
+      if (runs && !inside) return true;
+      inside = false;
+    } else if (sign === ANY_TEXT) name = true;
+    else {
+      if (sign[0] === ANY_TEXT && inside) return true;
+      runs ||= name || sign[0] === ANY_TEXT;
+    }
+  }
+  return false;
+}
+
+/**
  * The commands in a word once its quotes are gone. Its own `$(…)` are left to the splitter, unless there is more.
  * One after the other, so that the caller can stop: a word can hold thousands.
  * @param {string} word
  * @param {boolean} everything - Also what stands between quotes inside its `$(…)`: a calculation reads what they print
+ * @param {boolean} [calculated] - Whether the word itself is calculated, where no `name(` has another meaning than `$(`
  * @returns {Generator<string, void, undefined>}
  */
-function* commandsHeldBy(word, everything) {
-  if (!canHide(word)) return;
-  const { bare, unquoted } = readOne(word).read;
+function* commandsHeldBy(word, everything, calculated = false) {
+  if (!canHide(word) && !(calculated && word.includes('('))) return;
+  const { read: { bare, unquoted }, marked } = readOne(word);
+  if (marked.includes(`${ANY_TEXT}(`) && (calculated || runsInSubscript(marked))) {
+    yield* commandsReadIn([marked.replaceAll(`${ANY_TEXT}(`, '$(').replaceAll(ANY_TEXT, '')], everything);
+  }
   // What a name holds can have been written by `printf`, whose escapes the word still shows.
   const spelled = [unescaped(bare), unescaped(bare, false)].filter(text => text !== bare);
   yield* commandsReadIn(new Set([...(everything || bare.search(RUNS_WHEN_READ) >= 0 ? [unquoted, bare] : []), ...spelled]), everything);
@@ -2158,9 +2205,21 @@ export function nameSetBy(segment) {
 const spelledOut = segments => segments.flatMap(segment => (segment.includes('\\') ? printedBy(segment).flatMap(({ texts, words }) => (words.some(spellsOut) ? texts : [])) : []));
 
 /**
+ * The commands in the subscripts that a line holds as text, wherever the text goes. A name that the shell fills by itself can hand it
+ * to a calculation that stands elsewhere, in a function or in the next line of a session: `echo 'a[$(x)]'; echo $[_]`.
+ * @param {string[]} segments
+ * @returns {string[]}
+ */
+const heldInSubscripts = segments => segments.flatMap(segment => {
+  if (!canHide(segment)) return [];
+  const words = splitWords(segment).map(word => word.text).filter(word => canHide(word) && runsInSubscript(readOne(word).marked));
+  return [...words.flatMap(word => [...commandsHeldBy(word, false)]), ...commandsReadIn(new Set(printedBy(segment).flatMap(each => each.texts).filter(runsInSubscript)), false)];
+});
+
+/**
  * The words of a simple command that its shell reads again, as typed, and whether it calculates with names.
  * @param {string} segment
- * @returns {{words: string[], calculates: boolean, fills: boolean}}
+ * @returns {{words: string[], calculates: boolean, fills: boolean, reads: boolean}} `reads`: whether it holds anything that reads a text again
  */
 function readAgainIn(segment) {
   const all = splitWords(segment).map(word => word.text);
@@ -2176,6 +2235,7 @@ function readAgainIn(segment) {
   /** @type {Map<string, string>} */
   const known = new Map();
   const unquoted = word => known.get(word) ?? known.set(word, readOne(word).read.unquoted).get(word) ?? '';
+  for (let at = 1; at < all.length; at++) if (all[at] === '=~') own.add(all[at - 1]);
   for (const [first, ...rest] of commands) {
     const read = readOne(first).read;
     for (const name of new Set([nameOf(first), nameOf(read.unquoted), nameOf(read.bare)])) {
@@ -2188,12 +2248,13 @@ function readAgainIn(segment) {
       calculates ||= counts;
       whole ||= counts || READS_AGAIN.has(name) || ELEMENT.test(first);
       fills ||= FILLS.has(name);
+      if (KEEPS.has(name)) for (const word of rest) if (runsInSubscript(readOne(word).marked)) own.add(word);
       // `bash -c 'script' args`: the script calculates with them.
       const script = SHELLS.has(name) ? shellScripts(name, rest) : null;
       if (script?.scripts.length) for (const word of rest.slice(script.after)) own.add(word);
     }
   }
-  return { words: whole ? all : [...own], calculates, fills };
+  return { words: whole ? all : [...own], calculates, fills, reads: whole };
 }
 
 /**
@@ -2205,8 +2266,13 @@ function* textReadAgain(segments) {
   const read = [...segments, ...segments.flatMap(storedBy)].map(segment => ({ segment, ...readAgainIn(segment) }));
   // A name that the line fills from elsewhere, and a word that a function is called with, can hold any text of the line.
   const anywhere = read.some(each => each.calculates) && read.some(each => each.fills || SUBSTITUTION.test(expandedPart(each.segment)));
+  // The shell fills `_` with the last word of any command: a subscript that stands elsewhere on the line is read as well.
+  const reads = read.some(each => each.reads);
   for (const { segment, words, calculates } of read) {
-    for (const word of anywhere ? splitWords(segment).map(each => each.text) : words) yield* commandsHeldBy(word, anywhere || calculates);
+    for (const word of anywhere ? splitWords(segment).map(each => each.text) : words) yield* commandsHeldBy(word, anywhere || calculates, calculates);
+    if (reads && !anywhere && canHide(segment)) {
+      for (const { text } of splitWords(segment)) if (canHide(text) && runsInSubscript(readOne(text).marked)) yield* commandsHeldBy(text, false);
+    }
     if (anywhere) for (const { texts } of printedBy(segment)) yield* commandsReadIn(texts, true);
   }
 }
@@ -2259,6 +2325,33 @@ function commandsOfTexts(texts) {
   return { commands, overflow };
 }
 
+const RUNS_HISTORY = 'the history of the shell (fc, set -H), which runs the text of an earlier line again';
+/** A line without one of these words does not reach the history. */
+const MAY_REPLAY = /(?:^|[\s/;&|({])(?:fc|hist|set|shopt|\w*sh)(?=\s|$)|SHELLOPTS/;
+/**
+ * Whether a command runs an earlier line again, or makes bash replace `!$` with its text, which then loses its quotes:
+ * `fc -s`, `set -H`, `bash -o histexpand`. Listing the history (`fc -l`), or naming its file to zsh (`fc -R f`), runs nothing.
+ * @param {string[]} words - Without quotes
+ */
+function replaysHistory([first, ...rest]) {
+  const name = nameOf(first);
+  // `hist` is the `fc` of ksh, and a name that a calculation can hold: `((hist))`.
+  if (name === 'fc' || name === 'hist') {
+    const end = rest.findIndex(word => !/^-./.test(word) || word === '--');
+    const letters = (end < 0 ? rest : rest.slice(0, end)).join('').replace(/[-\d]/g, '');
+    return /[se]/.test(letters) || (name === 'fc' && !/[^nr]/.test(letters));
+  }
+  const option = name === 'shopt' ? rest.some(word => /^-\w*s/.test(word)) : name === 'set' || SHELLS.has(name);
+  if (!option) return false;
+  for (let at = 0; at < rest.length && /^[-+]./.test(rest[at]) && rest[at] !== '--'; at++) {
+    if (name !== 'shopt' && /^-[A-Za-z]*H/.test(rest[at])) return true;
+    if (name !== 'shopt' && !/^[-+][A-Za-z]*[oO]$|^--(?:rcfile|init-file)$/.test(rest[at])) continue;
+    if (/^-/.test(rest[at]) && rest.slice(at + 1).includes('histexpand')) return true;
+    at += name === 'shopt' ? 0 : 1;
+  }
+  return false;
+}
+
 /**
  * What the patterns naming a command to refuse, or to ask about, are tested on:
  * the line as typed, each command in it as the shell reads it, and the
@@ -2289,7 +2382,7 @@ export function commandReadings(command, depth = 0, state = { read: new Set(), s
   // A script handed to `sh -c` or `eval` is a line of its own, read the same way.
   const scripts = scriptsOf([...typed, ...main.valued, ...other.texts]);
   // What is left of a script without its quotes tells its commands, not where a redirection in it writes.
-  const left = new Set([...(misleading ? scriptsLeftIn(other.texts) : []), ...spelledOut(typed)]);
+  const left = new Set([...(misleading ? scriptsLeftIn(other.texts) : []), ...spelledOut(typed), ...heldInSubscripts(typed)]);
   for (const script of scripts) left.delete(script);
   let unreadScripts = scripts.overflow || (depth >= SCRIPT_DEPTH && scripts.length > 0);
   /** @type {ReturnType<typeof commandReadings>[]} */
@@ -2313,7 +2406,10 @@ export function commandReadings(command, depth = 0, state = { read: new Set(), s
   }
   const texts = [...new Set([command, ...main.texts, ...other.texts])];
   const anchored = [...new Set([...main.anchored, ...other.anchored])];
-  const overflow = tooDeep || main.overflow || other.overflow || unreadScripts || inner.some(each => each.overflow);
+  const replays = [...main.texts, ...other.texts].some(text => MAY_REPLAY.test(text))
+    && (main.texts.some(text => text.includes('SHELLOPTS=') && text.includes('histexpand')) || commandsOfTexts([...main.texts, ...other.texts]).commands.some(replaysHistory));
+  // The approval asks about a line that was not read to its end.
+  const overflow = tooDeep || main.overflow || other.overflow || unreadScripts || replays || inner.some(each => each.overflow);
   return {
     finds: pattern => texts.some(text => pattern.test(text)) || anchored.some(text => pattern.exec(text)?.index === 0) || inner.some(each => each.finds(pattern)),
     commands: () => {
@@ -2321,7 +2417,7 @@ export function commandReadings(command, depth = 0, state = { read: new Set(), s
       const deeper = inner.map(each => each.commands());
       return { commands: [...own.commands, ...deeper.flatMap(each => each.commands)], overflow: own.overflow || deeper.some(each => each.overflow) };
     },
-    unreadable: main.unreadable ?? other.unreadable ?? inner.find(each => each.unreadable)?.unreadable ?? (tooDeep ? TOO_DEEP : overflow ? TOO_MUCH : null),
+    unreadable: main.unreadable ?? other.unreadable ?? (replays ? RUNS_HISTORY : null) ?? inner.find(each => each.unreadable)?.unreadable ?? (tooDeep ? TOO_DEEP : overflow ? TOO_MUCH : null),
     guessed: main.guessed ?? inner.find(each => each.guessed)?.guessed ?? null,
     overflow,
     writes: [...writes, ...inner.flatMap(each => each.writes)]

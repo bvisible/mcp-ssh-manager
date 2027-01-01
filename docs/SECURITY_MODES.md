@@ -65,6 +65,15 @@ is allowed: what a variable holds can decide what runs next, in the same line or
 pass, and `printf -v y 'a[\x24(touch x)]'; printf -v 'z[y]' 1` ran `touch x` in bash
 ([GHSA-6pw4-c688-mrx2](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-6pw4-c688-mrx2)).
 
+bash and ksh fill some names by themselves: `_` with the last argument of a command, `BASH_REMATCH` with what `[[ … =~ … ]]` matched,
+`DIRSTACK`, `BASH_ALIASES` and `BASH_CMDS` with what `pushd`, `alias` and `hash` were given. A calculation that names one of them runs the
+`$(…)` in its subscript. Up to 4.10.1 both modes let `echo 'a[$(touch x)]'; echo $[_]` run `touch x`
+([GHSA-2h6j-j579-3gfm](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-2h6j-j579-3gfm)).
+When a line calculates, every subscript in it is now read, wherever it stands. `readonly` and approval judge the command in a subscript
+even when nothing on the line calculates, since a function or the next line of a session can: `echo 'a[$(touch x)]'` is refused in
+`readonly`, and `echo '$(touch x)'` passes. A line that runs an earlier one again (`fc -s`), or has bash replace `!$` by its text without
+the quotes (`set -H`), is refused. `fc -l` and `history` only list, and pass.
+
 A comment is a `#` that starts a word, up to the end of its line. It is not part of
 the command it follows, so `ls -l # list; all` is one command, `ls -l`, and an
 apostrophe or a backslash in a comment changes nothing. Up to 4.3.2 comments were

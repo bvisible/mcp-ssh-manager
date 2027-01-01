@@ -25,7 +25,7 @@
 [![Desktop app downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fbvisible%2Fmcp-ssh-manager%2Fstats%2Fdesktop.json&style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/latest)
 [![GitHub stars](https://img.shields.io/github/stars/bvisible/mcp-ssh-manager?style=flat-square&color=c04500)](https://github.com/bvisible/mcp-ssh-manager/stargazers)
 [![MCP Toplist](https://mcptoplist.com/badge/io.github.bvisible%2Fmcp-ssh-manager.svg)](https://mcptoplist.com/server/io.github.bvisible%2Fmcp-ssh-manager)
-[![Version](https://img.shields.io/badge/release-4.10.1-c04500?style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.10.1)
+[![Version](https://img.shields.io/badge/release-4.10.2-c04500?style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.10.2)
 [![Claude Code](https://img.shields.io/badge/Claude_Code-Compatible-5A67D8?style=flat-square&logo=anthropic)](https://claude.ai/code)
 [![OpenAI Codex](https://img.shields.io/badge/OpenAI_Codex-Compatible-00A67E?style=flat-square&logo=openai)](https://openai.com/codex)
 [![MCP](https://img.shields.io/badge/MCP-Server-orange?style=flat-square)](https://modelcontextprotocol.io)
@@ -58,9 +58,9 @@ An MCP SSH server is the most dangerous tool you can hand an agent: a shell on m
 
 ## Choose your workspace
 
-**Desktop application (`4.10.1`):** one installation with its own runtime,
+**Desktop application (`4.10.2`):** one installation with its own runtime,
 terminal, file browser and server settings. No separate Node.js or npm
-installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.10.1):
+installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.10.2):
 
 | Platform | File | Signature |
 |---|---|---|
@@ -68,7 +68,7 @@ installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases
 | Windows x64 / arm64 | `…-setup.exe` | **Not code-signed yet.** Windows shows *"Windows protected your PC"*: *More info → Run anyway*. Check the file against the SHA-256 in `release-manifest-win32.json` on the release (`ssh-manager app` does it for you). Signing comes in a later release. |
 | Linux x64 | `.deb`, `.AppImage` | Unsigned, as Linux packages usually are |
 
-**Already using npm / the CLI?** `npm update -g mcp-ssh-manager` brings 4.10.1,
+**Already using npm / the CLI?** `npm update -g mcp-ssh-manager` brings 4.10.2,
 and the V4 engine runs without an interface, from your existing `.env`, TOML or
 process variables — no automatic import, no forced wizard, no approval prompt
 unless you enable one per server. The one behaviour that tightens is **SSH
@@ -751,6 +751,8 @@ The hero animation ships twice, light and dark, swapped by `<picture>` on `prefe
 ---
 
 ## What's new
+
+**[4.10.2](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.10.2) — a security fix for servers in `restricted` or `readonly` mode.** bash keeps the last argument of a command in `_`, and a calculation that names it, `$[_]`, runs the `$(…)` in its subscript. With `echo` allowed, one line ran any command on a server whose shell is bash ([GHSA-2h6j-j579-3gfm](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-2h6j-j579-3gfm), reported by @hgrgr). It is refused now, with the other names that the shell fills by itself (`BASH_REMATCH`, `DIRSTACK`…) and what runs an earlier line again (`fc -s`, `set -H`).
 
 **[4.10.1](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.10.1) — a security fix for servers in `restricted` or `readonly` mode.** `printf -v y x` sets a variable, as `y=x` does, and its text can spell a `$` as `\x24`. With `printf` allowed, `restricted` let two of them run any command on a server whose shell is bash ([GHSA-6pw4-c688-mrx2](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-6pw4-c688-mrx2), reported by @0NE-C0DEMAN). It is refused now. `readonly` and approval of destructive commands also read the options of a command as the command itself does: `bash -euo pipefail -c '…'` hid its script from them.
 

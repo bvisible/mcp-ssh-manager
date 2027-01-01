@@ -70,7 +70,10 @@ const usual = ["awk '{print $(NF-1)}' f", "awk '{print $(NF-1)}' f | grep x", "L
   "[ 'a' = '$(touch x)' ]", "[ -n '`touch x`' ]", "test -f '$(touch x)'", '[ 5 -gt 3 ]', '[ -f f ]', "[ 5 -gt 3 ] && awk '{print $(NF-1)}' f", "[ $? -eq 0 ] && awk '{print $(NF-1)}' f", 'ls $HOME/[a-z]*', 'grep "^$USER[: ]" f', "grep \"^$USER[[:space:]]\" f | awk '{print $(NF-1)}'",
   "echo '$[' '$(touch x)'", "echo '((' '$(touch x)'", "echo '$HOME[$(touch x)]'", "grep '[' f '$(touch x)'", "ls test '$(touch x)'", "echo printf -v '$(touch x)'"];
 check('restricted still allows them', usual, restricted, true);
-check('readonly still allows them', [...usual, "for f in a b; do awk '{print $(NF-1)}' $f; done", "y=$(awk '{print $(NF-1)}' f); [ $y -gt 3 ] && echo high", "n=$(mysql -N -e 'select count(`id`) from t'); [ \"$n\" -gt 5 ] && echo many", 'if [ "$(id -u)" -eq 0 ]; then echo root; fi',
+// The next line of a session can calculate with a subscript that this one leaves in `_` or in a name: `readonly` judges the command in it.
+const kept = line => /\[\$\(touch/.test(line);
+check('readonly judges what a subscript holds, wherever the text goes', usual.filter(kept), readonly, false);
+check('readonly still allows them', [...usual.filter(line => !kept(line)), "for f in a b; do awk '{print $(NF-1)}' $f; done", "y=$(awk '{print $(NF-1)}' f); [ $y -gt 3 ] && echo high", "n=$(mysql -N -e 'select count(`id`) from t'); [ \"$n\" -gt 5 ] && echo many", 'if [ "$(id -u)" -eq 0 ]; then echo root; fi',
   '[[ -f f && $x == y ]] && echo yes', '[[ $x =~ ^a[0-9]+$ ]] && echo yes', 'echo $((1 + 2))', 'x=5; echo $((x * 2))', 'for ((i=0; i<3; i++)); do echo $i; done', 'while read l; do echo "$l"; done < f', "export PS1='$(whoami)@h '; ls", "x='$(date)'; echo \"$x\"", 'declare -A m; m[a]=1; echo ${m[a]}',
   "bash -c 'awk \"{print \\$(NF-1)}\" \"$1\"' _ f", 'set -e; ls', 'read -r a b <<< "1 2"; echo $a', "bash <<< 'ls -l'", 'x=(1 2 3); echo ${x[1]}', "printf -v y '%s' a; echo $y", 'printf "%d\\n" "$(wc -l < f)"', "alias ll='ls -l'; ls"], readonly, true);
 check('approval still does not ask', [...usual, "x='$(date)'; echo \"$x\"", 'echo $((1 + 2))'], asks, false);

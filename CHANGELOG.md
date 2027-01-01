@@ -5,6 +5,21 @@ All notable changes to MCP SSH Manager will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.10.2] - 2027-01-01
+
+### Security
+
+- **`restricted` and `readonly` let a calculation run a command held between quotes, through the names that the shell fills by itself**
+  ([GHSA-2h6j-j579-3gfm](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-2h6j-j579-3gfm), reported by @hgrgr).
+  bash keeps the last argument of a command in `_`, and a calculation runs the `$(…)` that stands in a subscript: `echo 'a[$(touch x)]'; echo $[_]`
+  ran `touch x`. An allow pattern for `echo` was enough. `BASH_REMATCH` after `[[ … =~ … ]]`, `DIRSTACK` after `pushd`, `BASH_ALIASES`, `BASH_CMDS`
+  and `.sh.match` in ksh did the same, and all but `_` from one line of a session to the next. When a line calculates, every subscript in it is
+  now read, wherever it stands and whatever fills it.
+- `readonly` and approval of destructive commands judge the command held in a subscript even when the line does not calculate: a function, a trap
+  or the next line of a session can. `echo 'a[$(touch x)]'` is refused in `readonly`, and `echo '$(touch x)'` still passes.
+- `${_}` with an operator (`${_:0}`, `${!_}`, `${_@P}`) is refused as `$_` is. So is what runs an earlier line again, or has bash replace `!$` by its
+  text without the quotes: `fc -s`, `fc` with an editor, `set -H`, `bash -o histexpand`. `fc -l` and `history` pass. Approval asks about them.
+
 ## [4.10.1] - 2027-01-01
 
 ### Security
