@@ -20,7 +20,7 @@
 import { logger } from './logger.js';
 import { powershellReadings, readApartByPowerShell } from './powershell-reading.js';
 import { cmdletWrites, writingCommand } from './readonly-commands.js';
-import { commandReadings, commandsIn, commandWordProblem, splitShellCommand } from './shell-segments.js';
+import { commandReadings, commandsIn, commandWordProblem, nameSetBy, splitShellCommand } from './shell-segments.js';
 
 const MODE_UNRESTRICTED = 'unrestricted';
 const MODE_READONLY = 'readonly';
@@ -495,6 +495,9 @@ export function evaluatePolicy(serverConfig, toolName, command, args) {
           ? `"${segment}" does not match any ALLOW_PATTERNS (every command in a list or pipeline must)`
           : 'does not match any ALLOW_PATTERNS');
       }
+      // `printf -v y x` is `y=x`, which no pattern for `printf` shows (GHSA-6pw4-c688-mrx2).
+      const name = nameSetBy(segment);
+      if (name !== null) return refuse(`it sets the variable "${name}", as "${name}=value" would, and what a variable holds can decide what runs next`);
     }
     return { allowed: true };
   }

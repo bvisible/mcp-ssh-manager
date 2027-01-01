@@ -127,7 +127,7 @@ function closingBacktick(text, start) {
  */
 export function splitShellCommand(command) {
   const result = splitAsTyped(command);
-  if (!CAN_HIDE.test(String(command))) return result;
+  if (!canHide(String(command))) return result;
   const seen = new Set();
   let size = 0;
   for (let read = [...result.segments, ...result.substitutions]; read.length;) {
@@ -430,7 +430,12 @@ function splitAsTyped(command, depth = 0) {
 // variable the line does not set, the text an interpreter runs (`sh -c`, `python -c`).
 // A deny pattern is a guard rail against those, never a boundary around them.
 
-const BRACE_GROUP = /^(?:\{[^{}\s,]*(?:,[^{}\s,]*)+\}|\{(?:[^{}\s,.]|\.(?!\.))*\.\.[^{}\s,]*\})/;
+const BRACE_GROUP = new RegExp('^(?:' + [
+  /\{[^{}\s,]*(?:,[^{}\s,]*)+\}/,
+  /\{(?:[^{}\s,.]|\.(?!\.))*\.\.[^{}\s,]*\}/,
+  // An item in quotes can hold a blank: `{-c,'rm x'}`.
+  /\{(?:[^{}\s,'"\\]|\\[\s\S]|'[^']*'|"(?:[^"\\]|\\[\s\S])*")*(?:,(?:[^{}\s,'"\\]|\\[\s\S]|'[^']*'|"(?:[^"\\]|\\[\s\S])*")*)+\}/
+].map(part => part.source).join('|') + ')');
 /** A word before the command: `NAME=value`, or a redirection. */
 const ASSIGNMENT_OR_REDIRECTION = /^(?:[A-Za-z_][A-Za-z0-9_]*=|\d*[<>]|&>)/;
 /** A word that gives a name a value: `NAME=value`, `NAME+=value`. */
@@ -744,19 +749,46 @@ const OPERATOR_ALONE = /^(?:\d*|&|\{[A-Za-z_]\w*\})(?:>>|>\||<>|>|<)$/;
 /** A word that is one quoted string with nothing the shell would act on inside it. */
 const QUOTED_STRING = /^(?:'[^']*'|"[^"$`\\]*")$/;
 /**
- * The programs that start another one, and how to find it among their words. `values` are the option letters that
- * take the next word as their value (`sudo -u root rm`), `strings` those whose value is a command line of its own
- * (`env -S "rm -rf x"`), `duration` a number the program waits for (`timeout 5 rm`), `skip` a word it takes before the
- * command (`flock lockfile rm`), `lookup` the option letters with which it only looks a program up (`command -v su`).
+ * How the options of a program are read, as `getopt` does: the letters that take a value (`values`) and the names
+ * (`long`, separated by blanks), and those whose value is a command line of its own (`strings`, `longStrings`).
+ * @typedef {{values?: string, long?: string, strings?: string, longStrings?: string}} OptionSpec
+ */
+/**
+ * The programs that start another one, and how to find it among their words: `sudo -u root rm`, `env -S "rm -rf x"`.
+ * `duration`: a word they wait for (`timeout 5 rm`), `skip`: how many words they take before the command
+ * (`flock lockfile rm`), `lookup`: the option letters with which they only look a program up (`command -v su`),
+ * `user`: the first word is who runs the command, which only an option gives (`runuser root -c "rm x"`).
  * `-exec` and the like are `find`'s.
- * @type {Map<string, {values?: string, strings?: string, duration?: boolean, skip?: number, lookup?: string}>}
+ * @type {Map<string, OptionSpec & {duration?: boolean, skip?: number, lookup?: string, user?: boolean}>}
  */
 const LAUNCHER_OPTIONS = new Map([
-  ['-exec', {}], ['-execdir', {}], ['-ok', {}], ['-okdir', {}], ['xargs', { values: 'InPsEdaL' }], ['env', { values: 'uC', strings: 'S' }],
-  ['nice', { values: 'n' }], ['nohup', {}], ['time', { values: 'of' }], ['timeout', { values: 'ks', duration: true }],
-  ['exec', {}], ['command', { lookup: 'vV' }], ['builtin', {}], ['setsid', {}], ['stdbuf', { values: 'ioe' }], ['ionice', { values: 'cnp' }],
-  ['watch', { values: 'n' }], ['parallel', {}], ['flock', { values: 'wE', skip: 1 }], ['doas', { values: 'ugCprtThUa' }],
-  ['sudo', { values: 'ugCprtThUa' }], ['runuser', { values: 'ugGs', strings: 'c' }]
+  ['-exec', {}], ['-execdir', {}], ['-ok', {}], ['-okdir', {}],
+  ['xargs', { values: 'InPsEdaLJRS', long: 'arg-file delimiter max-args max-procs max-chars process-slot-var' }],
+  ['env', { values: 'uCPa', long: 'unset chdir argv0', strings: 'S', longStrings: 'split-string' }],
+  ['nice', { values: 'n', long: 'adjustment' }], ['nohup', {}], ['time', { values: 'of', long: 'output format' }],
+  ['timeout', { values: 'ks', long: 'signal kill-after', duration: true, skip: 1 }],
+  ['exec', { values: 'a' }], ['command', { lookup: 'vV' }], ['builtin', {}], ['setsid', {}],
+  ['stdbuf', { values: 'ioe', long: 'input output error' }], ['ionice', { values: 'cnpPu', long: 'class classdata pid pgid uid' }],
+  ['watch', { values: 'nqs', long: 'interval equexit shotsdir' }],
+  ['parallel', { values: 'jPaSnNLIdDECJsU', long: `jobs max-procs arg-file arg-sep arg-file-sep colsep delimiter sshlogin sshloginfile results joblog timeout retries delay load nice
+    tmpdir workdir env halt tagstring basefile block recstart recend max-args max-chars max-lines max-replace-args return transferfile memfree memsuspend` }],
+  ['flock', { values: 'wE', long: 'timeout wait conflict-exit-code', strings: 'c', longStrings: 'command', skip: 1 }], ['doas', { values: 'uCa' }],
+  ['sudo', { values: 'ugCprtThUacDR', long: 'user group host prompt chdir chroot close-from role type other-user command-timeout login-class auth-type' }],
+  // What starts a program with other rights, limits, folders or processors.
+  ['chroot', { long: 'userspec groups', skip: 1 }], ['setpriv', { long: 'reuid regid ruid euid rgid egid groups inh-caps ambient-caps bounding-set securebits pdeathsig selinux-label apparmor-profile' }],
+  ['nsenter', { values: 'tSG', long: 'target setuid setgid' }], ['unshare', { values: 'RwSG', long: 'map-user map-users map-group map-groups setuid setgid root wd propagation setgroups monotonic boottime' }],
+  ['systemd-run', { values: 'puEMHC', long: `unit property description slice uid gid nice working-directory setenv machine host background job-mode on-active on-boot on-startup on-unit-active
+    on-unit-inactive on-calendar timer-property path-property socket-property service-type` }],
+  ['run0', { values: 'ugDM', long: 'user group unit property description slice nice chdir setenv background machine' }], ['pkexec', { long: 'user' }],
+  ['gosu', { skip: 1 }], ['su-exec', { skip: 1 }], ['setuidgid', { skip: 1 }], ['chpst', { values: 'uUbenlLCmdoprfct/' }], ['softlimit', { values: 'adfhlmoprstc' }],
+  ['prlimit', { values: 'po', long: 'pid output' }], ['cpulimit', { values: 'lpPec', long: 'limit pid exe path cpu' }], ['taskset', { skip: 1 }],
+  ['chrt', { values: 'TPD', long: 'sched-runtime sched-period sched-deadline', skip: 1 }], ['numactl', { values: 'CNmpiP', long: 'interleave membind cpunodebind physcpubind preferred' }],
+  ['tini', { values: 'pe' }], ['dumb-init', { values: 'r', long: 'rewrite' }], ['dbus-run-session', { long: 'config-file dbus-daemon' }], ['ssh-agent', { values: 'aEOPt' }],
+  ['caffeinate', { values: 'tw' }], ['faketime', { skip: 1 }], ['firejail', {}], ['valgrind', {}],
+  ['strace', { values: 'aeEIopPsSuUXbO', long: 'attach output trace string-limit columns user summary-sort-by env argv0' }],
+  ['start-stop-daemon', { values: 'pugncdrsNPIkRt', long: 'pidfile user group name chuid chdir chroot signal nicelevel procsched iosched umask retry pid ppid', strings: 'xa', longStrings: 'exec startas' }],
+  ['sg', { strings: 'c', skip: 1 }],
+  ['runuser', { values: 'ugGsw', long: 'user group supp-group shell whitelist-environment', strings: 'c', longStrings: 'command session-command', user: true }]
 ]);
 /** How many words after a launcher are searched for the command it starts. */
 const LAUNCHER_SCAN = 512;
@@ -769,6 +801,52 @@ const LAUNCHERS = new Set(LAUNCHER_OPTIONS.keys());
  * @param {string} word
  */
 const nameOf = word => word.replace(/['"\\]/g, '').replace(/^.*\//, '');
+/** A word without its quotes. @param {string} word */
+const plainOf = word => (/['"\\]/.test(word) ? readOne(word).read.unquoted : word);
+/** A word as an option is recognised: without its quotes, nor the names in it that can hold nothing (`-$x""c`). @param {string} word */
+const optionOf = word => (/['"\\$`]/.test(word) ? readOne(word).read.bare : word);
+/**
+ * Whether a word can expand to none at all: `$x`, `$(true)`, and `"$@"` or `"${list[@]}"`, which the quotes do not keep.
+ * @param {string} word
+ */
+const canVanish = word => /[$`]/.test(word) && (!/['"]/.test(word) || /\$(?:@|\{[^}]*@)/.test(word)) && readOne(word).read.bare === '';
+/** A text as one word that the shell reads back. @param {string} text */
+const asWord = text => `'${text.replace(/'/g, '\'\\\'\'')}'`;
+
+/** Long options without a value, whose name is also how another one starts: `sudo --login` is not `--login-class`. */
+const LONG_FLAGS = new Set(['login', 'tag', 'summary']);
+
+/**
+ * The option that stands at a place among the words of a command. Letters behind one `-` share it (`-nu root`); a value
+ * stands in the same word or is the next one, and a long name takes it behind a `=` or as the next word. A long name can be
+ * cut short: `--uns X` is `--unset X`.
+ * @param {string[]} words - As typed
+ * @param {number} at
+ * @param {OptionSpec} spec
+ * @returns {{flags: string, value: string|undefined, runs: boolean, separate: boolean, next: number}} `flags`: the letters without a
+ *   value; `value`: the value, as a word; `runs`: whether it is a command line; `separate`: whether it is the next word; `next`: where the following option stands
+ */
+function optionAt(words, at, spec) {
+  const word = optionOf(words[at]);
+  /** @type {(flags: string, runs: boolean, rest: string|null) => ReturnType<typeof optionAt>} */
+  const taken = (flags, runs, rest) => (rest === null
+    ? { flags, runs, value: words[at + 1], separate: true, next: at + 2 }
+    : { flags, runs, value: asWord(rest), separate: false, next: at + 1 });
+  if (word.startsWith('--')) {
+    const equals = word.indexOf('=');
+    const name = word.slice(2, equals < 0 ? undefined : equals);
+    /** @param {string|undefined} names */
+    const among = names => name !== '' && name.length <= 32 && !LONG_FLAGS.has(name) && ` ${(names ?? '').replace(/\s+/g, ' ')}`.includes(` ${name}`);
+    const runs = among(spec.longStrings);
+    if (runs || among(spec.long)) return taken('', runs, equals < 0 ? null : word.slice(equals + 1));
+    return { flags: '', runs: false, value: undefined, separate: false, next: at + 1 };
+  }
+  for (let i = 1; i < word.length; i++) {
+    const runs = Boolean(spec.strings?.includes(word[i]));
+    if (runs || spec.values?.includes(word[i])) return taken(word.slice(1, i), runs, word.slice(i + 1) || null);
+  }
+  return { flags: word.slice(1), runs: false, value: undefined, separate: false, next: at + 1 };
+}
 
 /**
  * Which words of a simple command are the command a launcher starts: the first word after it that is no option,
@@ -778,36 +856,46 @@ const nameOf = word => word.replace(/['"\\]/g, '').replace(/^.*\//, '');
  * a line of thousands of option-like words would otherwise be read once for each launcher in it. When the limit is
  * reached the line is flagged, so that the caller does not take the command for one it did not find.
  * @param {string[]} texts - The words of the command, as typed
- * @returns {boolean[] & {overflow: boolean}}
+ * @returns {boolean[] & {overflow: boolean, strings: string[]}} `strings`: the command lines given as the value of an option
  */
 function launchedWords(texts) {
   const launched = texts.map(() => false);
+  /** @type {string[]} */
+  const strings = [];
   let overflow = false;
+  /** @type {string[]|null} */
+  let options = null;
   texts.forEach((text, at) => {
-    const spec = LAUNCHER_OPTIONS.get(nameOf(text));
+    // The line is refused once one launcher goes past the limit: the others are not followed.
+    const spec = overflow ? undefined : LAUNCHER_OPTIONS.get(nameOf(text));
     if (!spec) return;
+    options ??= texts.map(optionOf);
     let skip = spec.skip ?? 0;
+    let user = spec.user ?? false;
     for (let j = at + 1; j < texts.length; j++) {
       if (j - at > LAUNCHER_SCAN) { overflow = true; break; }
-      const word = texts[j];
+      const word = options[j];
       if (word === '--') continue;
-      if (spec.lookup && new RegExp(`^-[A-Za-z]*[${spec.lookup}]`).test(word)) break;
-      const short = /^-([A-Za-z])$/.exec(word);
-      if (short && spec.strings?.includes(short[1])) {
-        if (j + 1 < texts.length) launched[j + 1] = true;
-        j++;
+      if (word[0] === '-' && word.length > 1) {
+        const option = optionAt(texts, j, spec);
+        if (spec.lookup && !word.startsWith('--') && [...spec.lookup].some(letter => option.flags.includes(letter))) break;
+        if (option.runs && option.value !== undefined) strings.push(option.value);
+        if (option.runs && option.separate && j + 1 < texts.length) launched[j + 1] = true;
+        // With an option that says who, the words after them are the command.
+        if (user && (/^-[A-Za-z]*u/.test(word) || word.startsWith('--u'))) user = false;
+        j = option.next - 1;
         continue;
       }
-      if (short && spec.values?.includes(short[1])) { j++; continue; }
-      if (word.startsWith('-') && word.length > 1) continue;
-      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue;
-      if (spec.duration && /^\d+(?:\.\d+)?[smhd]?$/.test(word)) continue;
+      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(plainOf(texts[j]))) continue;
+      if (user) continue;
+      if (spec.duration && /^\d+(?:\.\d+)?[smhd]?$/.test(word)) { skip = 0; continue; }
       if (skip-- > 0) continue;
       launched[j] = true;
-      break;
+      // `env $x rm y`: without a value, `$x` is no word, and the command is the next one.
+      if (!canVanish(texts[j])) break;
     }
   });
-  return Object.assign(launched, { overflow });
+  return Object.assign(launched, { overflow, strings });
 }
 
 /**
@@ -994,6 +1082,9 @@ function addAnchored(anchored, text) {
       if (bare === current) break;
       current = bare;
     }
+    // Behind the other ways to write the options of a launcher: `sudo -nu root systemctl stop x`.
+    const words = part.split(/[ \t]+/).filter(Boolean);
+    if (words.some(word => LAUNCHERS.has(nameOf(word)))) for (const command of commandsIn(words).slice(1)) anchored.command(command.join(' '));
   }
 }
 
@@ -1011,6 +1102,59 @@ function braceForms(text) {
     .join('');
   return text.length <= BRACED_COMMAND ? [...expandBraces(text), words] : [words];
 }
+
+/**
+ * The items of the first brace list of a word, each as typed, with what stands before and after the list.
+ * @param {string} word
+ * @returns {{before: string, items: string[], after: string}|null}
+ */
+function firstBraces(word) {
+  let start = -1;
+  let from = 0;
+  /** @type {string[]} */
+  let items = [];
+  for (let i = 0; i < word.length; i++) {
+    const ch = word[i];
+    if (ch === '\\') { i++; continue; }
+    if (ch === '\'' || ch === '"') {
+      for (i++; i < word.length && word[i] !== ch; i++) if (ch === '"' && word[i] === '\\') i++;
+      continue;
+    }
+    if (ch === '$' && word[i + 1] === '{') { i += bracedLength(word.slice(i)) - 1; continue; }
+    // The innermost list: the one around it is met once this one is carried out.
+    if (ch === '{') { start = i; from = i + 1; items = []; continue; }
+    if (start < 0) continue;
+    if (ch === ',') { items.push(word.slice(from, i)); from = i + 1; continue; }
+    if (ch !== '}') continue;
+    if (items.length) return { before: word.slice(0, start), items: [...items, word.slice(from, i)], after: word.slice(i + 1) };
+    start = -1;
+  }
+  return null;
+}
+
+/**
+ * The commands whose brace lists make words of their own, with the lists carried out: `sh {-c,'rm x'}` is `sh -c 'rm x'`.
+ * @param {string[]} segments
+ * @returns {string[]}
+ */
+const withWordsOfBraces = segments => segments.flatMap(segment => {
+  if (!segment.includes('{') || !segment.includes(',')) return [];
+  let found = false;
+  const text = splitWords(segment).map(word => {
+    let forms = [word.text];
+    for (let round = 0; round < 8 && word.text.length <= BRACED_COMMAND && forms.length < BRACE_READINGS; round++) {
+      const next = forms.flatMap(form => {
+        const list = firstBraces(form);
+        return list ? list.items.map(item => list.before + item + list.after) : [form];
+      });
+      if (next.length === forms.length) break;
+      found = true;
+      forms = next;
+    }
+    return forms.join(' ') + word.gap;
+  }).join('');
+  return found ? [text] : [];
+});
 
 /**
  * A word too long for its brace expansion to be carried out: nobody writes one,
@@ -1037,7 +1181,7 @@ const VERB_TAKERS = new Map([
 const PARAMETER_AT = /\$(?:\{([A-Za-z_][A-Za-z0-9_]*|[1-9][0-9]*|[@*])\}|([A-Za-z_][A-Za-z0-9_]*)|([1-9@*]))/y;
 const FILLED_FROM_ELSEWHERE = 'a parameter that the line fills from input, a substitution or a glob, used as the command or as the word that says what a program does';
 /** The words that start a command, and the groups and reserved words in front of it. */
-const IN_FRONT_OF_A_COMMAND = /^(?:(?:then|do|else|elif|if|while|until|coproc|noglob|nocorrect)[ \t]+|[({!][ \t]*)+/;
+const IN_FRONT_OF_A_COMMAND = /^(?:(?:then|do|else|elif|if|while|until|coproc(?:[ \t]+\w+(?=[ \t]*[({]))?|noglob|nocorrect)[ \t]+|[({!][ \t]*)+/;
 /** Combinations of values, and texts in all, that are read before the rest of the line is left unread. */
 const VALUE_COMBINATIONS = 64;
 const VALUE_TEXTS = 512;
@@ -1214,6 +1358,7 @@ function filledFromElsewhere(segments, parameters) {
     || (/^[1-9][0-9]*$/.test(name) && unknownAt(Number(name) - 1))
     || ((name === '@' || name === '*') && parameters.lists.some(list => list.includes(null)));
   if (!parameters.dynamic.size && !parameters.lists.some(list => list.includes(null))) return null;
+  if (parameters.dynamic.has('PROMPT_COMMAND')) return FILLED_FROM_ELSEWHERE;
   /** @param {string} word */
   const refersToOne = word => parameterUses(word).some(use => isUnknown(use.name));
   for (const segment of segments) {
@@ -1265,6 +1410,7 @@ export function readSegments(segments, around = null) {
   let guessed = null;
   const parameters = parametersOf(segments, around);
   const valued = withValues(segments, parameters);
+  valued.texts.push(...withWordsOfBraces([...segments, ...valued.texts]));
   overflow ||= valued.overflow;
   unreadable ||= filledFromElsewhere(segments, parameters);
   for (const segment of [...segments, ...valued.texts].flatMap(each => [each, withoutRedirections(each) ?? ''])) {
@@ -1553,7 +1699,11 @@ function wordByWord(command, around) {
 }
 
 /** Shells whose `-c` option takes a script, and how deep the scripts inside scripts are read. */
-const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'ash', 'fish']);
+const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'ash', 'fish', 'rbash', 'mksh', 'ksh93', 'yash', 'csh', 'tcsh']);
+/** Their long options that take the next word as their value. */
+const SHELL_LONG_VALUES = /^--(?:rcfile|init-file|emulate)$/;
+/** `fish` reads its options its own way: the script can stand in the same word, and `-C` takes one too. */
+const FISH = { values: 'dfopD', long: 'debug debug-output features profile profile-startup', strings: 'cC', longStrings: 'command init-command' };
 const SCRIPT_DEPTH = 4;
 /** How many scripts one line can hold, and how much text in all, before the rest of them is left unread. */
 const SCRIPT_COUNT = 256;
@@ -1562,33 +1712,66 @@ const SCRIPT_TEXT = 400_000;
 const KEPT_DOLLARS = [/(?<!\\)\$(?=")/g, /(?<!\\)\$(?=["'])/g];
 
 /**
- * The words that make up each script a command hands to a shell: the word after `-c` of `sh`, `bash`…, and what
+ * The scripts a shell is given behind its options, and where the words after them start. `-c` only says that the first word
+ * that is no option is the script: `bash -c -e 'rm x'`, `bash -euo pipefail -c 'rm x'`. What could be the value of an option
+ * (`pipefail`) is read as a script too, since not every shell takes the same ones.
+ * @param {string} name
+ * @param {string[]} words - What follows the name, as typed
+ * @returns {{scripts: string[], after: number, overflow: boolean}}
+ */
+function shellScripts(name, words) {
+  /** @type {string[]} */
+  const scripts = [];
+  let given = false;
+  let values = 0;
+  let at = 0;
+  for (; at < words.length; at++) {
+    if (at >= LAUNCHER_SCAN) return { scripts: given ? scripts : [], after: at, overflow: true };
+    const word = optionOf(words[at]);
+    if (word === '--' || word === '-' || (!given && word === '' && canVanish(words[at]))) continue;
+    if (name === 'fish' && /^-./.test(word)) {
+      const option = optionAt(words, at, FISH);
+      if (option.runs && option.value !== undefined) { scripts.push(option.value); given = true; }
+      at = option.next - 1;
+      continue;
+    }
+    if (word.startsWith('--')) { if (SHELL_LONG_VALUES.test(word)) values++; continue; }
+    if (/^[-+]./.test(word)) {
+      given ||= /^[-+][A-Za-z]*c[A-Za-z]*$/.test(word);
+      values += word.split(/[oO]/).length - 1;
+      continue;
+    }
+    if (name === 'fish') break;
+    scripts.push(words[at]);
+    if (values-- <= 0) { at++; break; }
+  }
+  return { scripts: given ? scripts : [], after: at, overflow: false };
+}
+
+/**
+ * The words that make up each script a command hands to a shell: the script behind `-c` of `sh`, `bash`…, and what
  * `eval` is given.
  * @param {string[]} words - The words of a simple command
- * @returns {string[][]}
+ * @returns {string[][] & {overflow?: boolean}}
  */
 function scriptWordsOf(words) {
   /** @type {string[][]} */
   const found = [];
+  let overflow = false;
   for (const [at, word] of words.entries()) {
     const name = nameOf(word);
     if (name === 'eval') {
       // What comes after belongs to this script, another `eval` in it too.
-      found.push(words.slice(at + 1));
+      found.push(words.slice(optionOf(words[at + 1] ?? '') === '--' ? at + 2 : at + 1));
       break;
     }
-    if (SHELLS.has(name)) {
-      for (let j = at + 1; j < words.length; j++) {
-        if (/^[-+][oO]$/.test(words[j])) { j++; continue; }
-        if (/^-[A-Za-z]*c[A-Za-z]*$/.test(words[j])) {
-          if (words[j + 1] !== undefined) found.push([words[j + 1]]);
-          break;
-        }
-        if (!/^[-+]/.test(words[j])) break;
-      }
-    }
+    if (!SHELLS.has(name)) continue;
+    const read = shellScripts(name, words.slice(at + 1, at + LAUNCHER_SCAN + 3));
+    found.push(...read.scripts.map(script => [script]));
+    // The line is refused: the other shells in it are not followed.
+    if (read.overflow) { overflow = true; break; }
   }
-  return found;
+  return Object.assign(found, { overflow });
 }
 
 /**
@@ -1599,26 +1782,84 @@ function scriptWordsOf(words) {
 function trapWordsOf(words) {
   return words.flatMap((word, at) => {
     if (nameOf(word) !== 'trap') return [];
-    const action = words[words[at + 1] === '--' ? at + 2 : at + 1];
-    return action === undefined || action === '-' ? [] : [[action]];
+    /** @type {string[][]} */
+    const actions = [];
+    for (const action of words.slice(at + 1, at + LAUNCHER_SCAN)) {
+      if (optionOf(action) === '--') continue;
+      if (action !== '-') actions.push([action]);
+      if (!canVanish(action)) break;
+    }
+    return actions;
   });
 }
 
-/** Builtins that run the value of an option as a command, and the option. `hash -p file name` makes `name` run `file`. */
-const RUNS_A_VALUE = new Map([['mapfile', 'C'], ['readarray', 'C'], ['compgen', 'C'], ['complete', 'C'], ['hash', 'p']]);
+/**
+ * Commands that run the value of an option, and how their options are read, besides the launchers.
+ * `hash -p file name` makes `name` run `file`.
+ * @type {Map<string, OptionSpec>}
+ */
+const RUNS_A_VALUE = new Map(Object.entries({
+  mapfile: { values: 'dnOsuc', strings: 'C' }, readarray: { values: 'dnOsuc', strings: 'C' }, hash: { strings: 'p' },
+  compgen: { values: 'VoAGWFXPS', strings: 'C' }, complete: { values: 'oAGWFXPS', strings: 'C' },
+  su: { values: 'gGsw', long: 'group supp-group shell whitelist-environment', strings: 'c', longStrings: 'command session-command' },
+  script: { values: 'ITOEBmo', long: 'log-in log-out log-io log-timing echo output-limit logging-format', strings: 'c', longStrings: 'command' }
+}));
+/** A name that the shell runs as a script, given a value: `PROMPT_COMMAND='rm x'`. */
+const RUN_BY_THE_PROMPT = /^PROMPT_COMMAND(?:\[[^\]]*\])?\+?=/;
 
 /**
- * The scripts a builtin is given as the value of an option: `mapfile -C 'rm x' y`.
+ * The scripts a command is given as the value of an option, wherever it stands among its words: `mapfile -tC 'rm x' y`.
  * @param {string[]} words
- * @returns {string[][]}
+ * @returns {string[][] & {overflow: boolean}}
  */
 function valueWordsOf(words) {
-  return commandsIn(words).flatMap(([name, ...rest]) => {
-    const letter = RUNS_A_VALUE.get(nameOf(name));
-    const at = letter ? rest.findIndex(word => word.startsWith(`-${letter}`)) : -1;
-    if (at < 0) return [];
-    const value = rest[at].length > 2 ? rest[at].slice(2) : rest[at + 1];
-    return value === undefined ? [] : [[value]];
+  let overflow = false;
+  /** @type {string[][]} */
+  const found = words.filter(word => RUN_BY_THE_PROMPT.test(plainOf(word))).map(word => [word.slice(word.indexOf('=') + 1)]);
+  for (const [name, ...rest] of commandsIn(words)) {
+    // `alias ls='rm x'` is for the next line: a session, or a script given to `sh`.
+    if (nameOf(name) === 'alias') found.push(...rest.filter(word => /^[^-=][^=]*=/.test(plainOf(word))).map(word => [word.slice(word.indexOf('=') + 1)]));
+    const spec = RUNS_A_VALUE.get(nameOf(name));
+    if (!spec) continue;
+    for (let at = 0; at < rest.length;) {
+      if (at > LAUNCHER_SCAN) { overflow = true; break; }
+      if (!/^-./.test(optionOf(rest[at]))) { at++; continue; }
+      const option = optionAt(rest, at, spec);
+      if (option.runs && option.value !== undefined) found.push([option.value]);
+      at = option.next;
+    }
+  }
+  found.push(...launchedWords(words).strings.map(script => [script]));
+  return Object.assign(found, { overflow });
+}
+
+/**
+ * The commands that `hash -p file name` gave another name, under the name of the file: `hash -p /bin/rm z; z -rf x` is
+ * `/bin/rm -rf x`.
+ * @param {string[]} segments
+ * @returns {string[]}
+ */
+function underTheirFile(segments) {
+  /** @type {Map<string, string>} */
+  const files = new Map();
+  for (const segment of segments) {
+    if (!segment.includes('-')) continue;
+    for (const [name, ...rest] of commandsIn(wordsOfCommand(segment))) {
+      if (nameOf(optionOf(name)) !== 'hash') continue;
+      let file;
+      for (let at = 0; at < rest.length;) {
+        const option = /^-./.test(optionOf(rest[at])) ? optionAt(rest, at, { strings: 'p' }) : null;
+        if (option?.runs) file = option.value;
+        else if (!option && file !== undefined) files.set(plainOf(rest[at]), file);
+        at = option ? option.next : at + 1;
+      }
+    }
+  }
+  if (!files.size) return [];
+  return segments.flatMap(segment => {
+    const words = wordsOfCommand(segment);
+    const found = words.map(word => files.get(plainOf(word)) ?? word);
+    return found.some((word, index) => word !== words[index]) ? [found.join(' ')] : [];
   });
 }
 
@@ -1645,14 +1886,27 @@ function hereScriptsOf(segment) {
  * a pattern looking at the text as typed does not see it (GHSA-fvqx-3723-q9wg). An expansion in a word is read as
  * itself and as nothing: `eval r$u""m x` runs `rm x`.
  * @param {string[]} segments
- * @returns {string[]}
+ * @returns {string[] & {overflow: boolean}}
  */
-const scriptsOf = segments => segments.flatMap(segment => {
-  const words = wordsOfCommand(segment);
-  return [...scriptWordsOf(words), ...trapWordsOf(words), ...valueWordsOf(words), ...hereScriptsOf(segment)]
-    .flatMap(script => /** @type {const} */ (['unquoted', 'bare']).map(kind => script.map(word => readOne(word).read[kind]).join(' ')));
-});
+function scriptsOf(segments) {
+  /** @type {Set<string>} */
+  const scripts = new Set();
+  let overflow = false;
+  for (const segment of segments) {
+    const words = wordsOfCommand(segment);
+    const given = scriptWordsOf(words);
+    const values = valueWordsOf(words);
+    overflow ||= Boolean(given.overflow) || values.overflow;
+    for (const script of [...given, ...trapWordsOf(words), ...values, ...hereScriptsOf(segment)]) {
+      if (scripts.size > SCRIPT_COUNT) { overflow = true; break; }
+      for (const kind of /** @type {const} */ (['unquoted', 'bare'])) scripts.add(script.map(word => readOne(word).read[kind]).join(' '));
+    }
+  }
+  return Object.assign([...scripts], { overflow });
+}
 
+/** A shell, its options with the value one can take, and the `-c` among them. */
+const SCRIPT_LEFT = new RegExp(`(?:^|[ \\t/])(?:(?:${[...SHELLS].join('|')})(?:[ \\t]+[-+][^ \\t]+(?:[ \\t]+[^-+ \\t][^ \\t]*)?)*?[ \\t]+-[A-Za-z]*c[A-Za-z]*(?:[ \\t]+[-+][^ \\t]*)*|trap(?:[ \\t]+--)?)[ \\t]+(?=[^ \\t])`);
 /**
  * The same where the quotes may have been read apart (see `wordByWord`): `sh -c touch x` can be what is left of
  * `sh -c 'touch x'`, so everything after `-c` is read as the script.
@@ -1660,7 +1914,7 @@ const scriptsOf = segments => segments.flatMap(segment => {
  * @returns {string[]}
  */
 const scriptsLeftIn = texts => texts.flatMap(text => {
-  const found = /(?:^|[ \t/])(?:(?:sh|bash|dash|zsh|ksh|ash|fish)(?:[ \t]+[-+][^ \t]+)*?[ \t]+-[A-Za-z]*c[A-Za-z]*|trap(?:[ \t]+--)?)[ \t]+(?=[^ \t])/.exec(text);
+  const found = SCRIPT_LEFT.exec(text);
   return found ? [text.slice(found.index + found[0].length).replace(/['"]/g, '')] : [];
 });
 
@@ -1672,8 +1926,12 @@ const scriptsLeftIn = texts => texts.flatMap(text => {
 // quote. An assignment keeps the text for later: `y='a[$(rm x)]'; echo $((y))`, `PS4='$(rm x)'`, `BASH_ENV='$(rm x)' bash f`.
 // What a program is given stays text: `grep '$(x)' f`, `awk '{print $(NF-1)}' f`.
 
-/** A line without both an expansion and a quote or a backslash hides nothing. */
-const CAN_HIDE = /^(?=[\s\S]*[$`])(?=[\s\S]*['"\\])/;
+/**
+ * A line without a backslash hides nothing, unless it holds both an expansion and a quote. A backslash can write the expansion:
+ * `\x24` is `$` to `printf`.
+ * @param {string} text
+ */
+const canHide = text => text.includes('\\') || (/[$`]/.test(text) && /['"]/.test(text));
 /** What a second reading runs: `$(…)`, backquotes, and the `${ …; }` of ksh and bash 5.3. */
 const RUNS_WHEN_READ = /\$\(|`|\$\{[ \t\n|(]/g;
 /** Builtins that calculate one of their words, take it for a name that can have a subscript, or expand it. */
@@ -1714,10 +1972,21 @@ const expandedPart = text => text.replace(/\\[\s\S]|'[^']*(?:'|$)|"(?:\\[\s\S]|[
  * @returns {Generator<string, void, undefined>}
  */
 function* commandsHeldBy(word, everything) {
-  if (!CAN_HIDE.test(word)) return;
+  if (!canHide(word)) return;
   const { bare, unquoted } = readOne(word).read;
-  if (!everything && bare.search(RUNS_WHEN_READ) < 0) return;
-  for (const text of new Set([unquoted, bare])) {
+  // What a name holds can have been written by `printf`, whose escapes the word still shows.
+  const spelled = [unescaped(bare), unescaped(bare, false)].filter(text => text !== bare);
+  yield* commandsReadIn(new Set([...(everything || bare.search(RUNS_WHEN_READ) >= 0 ? [unquoted, bare] : []), ...spelled]), everything);
+}
+
+/**
+ * The commands that a second reading of these texts runs.
+ * @param {Iterable<string>} texts - Without quotes
+ * @param {boolean} everything - See `commandsHeldBy`
+ * @returns {Generator<string, void, undefined>}
+ */
+function* commandsReadIn(texts, everything) {
+  for (const text of texts) {
     const opening = new RegExp(RUNS_WHEN_READ);
     for (let found = opening.exec(text); found; found = opening.exec(text)) {
       const { 0: sign, index } = found;
@@ -1730,6 +1999,163 @@ function* commandsHeldBy(word, everything) {
     }
   }
 }
+
+/** An escape that `printf`, `echo` or `print` carries out, in one shell or another: `\x24`, `\044`, `\0044`, `\u0024`. */
+const ESCAPE = /\\(?:x\{([0-9A-Fa-f]{1,8})\}|x([0-9A-Fa-f]{1,2})|[uU]([0-9A-Fa-f]{1,8})|(0?[0-7]{1,3})|([\s\S]))/g;
+const NAMED_ESCAPES = new Map(Object.entries({ n: '\n', t: '\t', r: '\r', a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', v: '\v', '\\': '\\' }));
+/**
+ * @param {string} text
+ * @param {boolean} [four] - Whether a `0` stands before three more digits, as for `echo` and `%b`, or is one of three
+ */
+const unescaped = (text, four = true) => (text.includes('\\') ? text.replace(ESCAPE, (all, braced, hex, wide, octal, other) => {
+  if (other !== undefined) return NAMED_ESCAPES.get(other) ?? all;
+  if (octal !== undefined) return four || octal.length < 4 ? String.fromCharCode(parseInt(octal, 8) & 0xff) : String.fromCharCode(parseInt(octal.slice(0, 3), 8)) + octal[3];
+  const code = parseInt(braced ?? hex ?? wide, 16);
+  return code <= 0x10ffff ? String.fromCodePoint(code) : all;
+}) : text);
+/** An escape that stands for a character anyone could have typed. */
+const spellsOut = text => text.includes('\\') && [...text.matchAll(ESCAPE)].some(found => found[5] === undefined && /^[ -~]/.test(unescaped(found[0])));
+
+/** One conversion of a `printf` format: its place among the words, its width and precision, its letter. */
+const CONVERSION = /%(?:%|(?:(\d{1,6})\$)?[-+ #0']*(\*|\d+)?(?:\.(\*|\d*))?[hlLjzt]*(?:\([^)%]*\))?([A-Za-z]))/g;
+/**
+ * What `printf` writes: the format, with the words in place of its conversions, again until no word is left.
+ * @param {string} format
+ * @param {string[]} words
+ * @param {boolean} four - See `unescaped`
+ */
+function formatted(format, words, four) {
+  let text = '';
+  let at = 0;
+  do {
+    const before = at;
+    let from = 0;
+    for (const found of format.matchAll(CONVERSION)) {
+      text += unescaped(format.slice(from, found.index), four);
+      from = found.index + found[0].length;
+      const [all, place, width, precision, letter] = found;
+      if (all === '%%') { text += '%'; continue; }
+      if (width === '*') at++;
+      const most = precision === '*' ? Number(words[at++]) : precision === undefined ? Infinity : Number(precision);
+      const word = (place ? words[Number(place) - 1] : words[at++]) ?? '';
+      text += (letter === 'b' ? unescaped(word) : letter === 'c' ? word.slice(0, 1) : word).slice(0, Number.isNaN(most) ? undefined : most);
+    }
+    text += unescaped(format.slice(from), four);
+    if (at === before) break;
+  } while (at < words.length && text.length <= SCRIPT_TEXT);
+  return text;
+}
+
+/** A pattern of file names that `-v` fits. */
+const COULD_BE_V = /^(?:-?[*?]|-\[|\[[^\]]*-)/;
+/** How `printf` and the `print` of ksh and zsh read their options: the value of `-v` is the name they set. */
+const PRINTS = new Map([['printf', { values: 'v' }], ['print', { values: 'vfuCxX' }], ['echo', {}]]);
+
+/**
+ * What the `printf`, `print` and `echo` of a command write, in the ways the shells read its escapes, and the name that holds it
+ * when none of it is shown: `printf -v y x` is `y=x`.
+ * @param {string} segment
+ * @returns {{name: string|null, texts: string[], words: string[], format: string|undefined}[]} `format`: as typed
+ */
+function printedBy(segment) {
+  return commandsIn(wordsOfCommand(withoutRedirections(segment) ?? segment)).flatMap(([first, ...rest]) => {
+    const command = nameOf(optionOf(first));
+    const spec = PRINTS.get(command);
+    if (!spec) return [];
+    /** @type {string|null} */
+    let name = null;
+    /** @type {string|undefined} */
+    let format;
+    let at = 0;
+    while (at < rest.length) {
+      const word = optionOf(rest[at]);
+      if (word === '--') { at++; break; }
+      if (word === '' && canVanish(rest[at])) { at++; continue; }
+      // `printf -? y x`, where a file is named `-v`.
+      if (COULD_BE_V.test(word) && command !== 'echo' && /[*?[]/.test(rest[at].replace(/'[^']*'|"[^"]*"|\\[\s\S]/g, ''))) {
+        name = plainOf(rest[at + 1] ?? '');
+        at += 2;
+        continue;
+      }
+      if (!/^-[A-Za-z]/.test(word) || (command === 'echo' && !/^-[neE]+$/.test(word))) break;
+      const option = optionAt(rest, at, spec);
+      // The letter in front of a value is the last one without which the flags end.
+      const letter = word[1 + option.flags.length];
+      if (option.value !== undefined && letter === 'v') name = plainOf(option.value);
+      if (option.value !== undefined && letter === 'f') format = option.value;
+      at = option.next;
+    }
+    const words = rest.slice(at).map(plainOf);
+    const texts = [true, false].map(four => (command === 'printf' ? formatted(words[0] ?? '', words.slice(1), four) : unescaped(words.join(' '), four)));
+    return [{ name, texts: [...new Set(texts)], words, format: command === 'printf' ? rest[at] : format }];
+  });
+}
+
+/**
+ * The names a command sets with `printf -v` or `print -v`, each as the assignment it is.
+ * @param {string} segment
+ * @returns {string[]}
+ */
+const storedBy = segment => printedBy(segment).flatMap(({ name, texts }) => (name !== null && /^[A-Za-z_]\w*(?:\[[^\]\s]*\])?$/.test(name) ? texts.map(text => `${name}=${asWord(text)}`) : []));
+
+/** An assignment in a calculation: `y=1`, `y+=1`, `y++`. */
+const COUNTED = /(?:^|[^=!<>]|<<|>>)=(?!=)|\+\+|--/;
+/**
+ * The name that a `$[y=1]` of bash and zsh sets.
+ * @param {string} text
+ * @returns {string|null}
+ */
+function countedIn(text) {
+  let single = false;
+  let double = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '\\' && !single) i++;
+    else if (ch === '\'' && !double) single = !single;
+    else if (ch === '"' && !single) double = !double;
+    else if (ch === '$' && text[i + 1] === '[' && !single) {
+      const from = i + 2;
+      // Up to the bracket that closes it, or to the end of the text when a quote could hide one.
+      for (let depth = 1, end = from; ; end++) {
+        if (text[end] === '[') depth++;
+        else if (text[end] === ']') depth--;
+        else if (text[end] === '\'' || text[end] === '"' || text[end] === '\\') end = text.length;
+        if (depth && end < text.length) continue;
+        const inside = text.slice(from, end);
+        if (COUNTED.test(inside)) return /[A-Za-z_]\w*/.exec(inside)?.[0] ?? inside;
+        i = end;
+        break;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * The name a command sets without an assignment: `printf -v y x`, `printf %n y`, `echo $[y=1]`. An allow pattern for `printf` does not
+ * show it, and in a session the name stays: `PATH` decides what the next line runs, and a calculation runs
+ * the `$(…)` a name holds.
+ * @param {string} segment
+ * @returns {string|null}
+ */
+export function nameSetBy(segment) {
+  for (const { name, words, format } of printedBy(segment)) {
+    if (name !== null) return name;
+    if (format === undefined || !format.includes('n')) continue;
+    for (const text of new Set([plainOf(format), optionOf(format)])) {
+      if ([...text.matchAll(CONVERSION)].some(found => found[4] === 'n')) return words[1] ?? '';
+    }
+  }
+  return segment.includes('$[') ? countedIn(segment) : null;
+}
+
+/**
+ * The texts that `printf` and `echo` write with escapes in place of plain characters, which hide what a shell then reads:
+ * `printf '\x72\x6d x' | sh`. They are read as commands.
+ * @param {string[]} segments
+ * @returns {string[]}
+ */
+const spelledOut = segments => segments.flatMap(segment => (segment.includes('\\') ? printedBy(segment).flatMap(({ texts, words }) => (words.some(spellsOut) ? texts : [])) : []));
 
 /**
  * The words of a simple command that its shell reads again, as typed, and whether it calculates with names.
@@ -1754,6 +2180,8 @@ function readAgainIn(segment) {
     const read = readOne(first).read;
     for (const name of new Set([nameOf(first), nameOf(read.unquoted), nameOf(read.bare)])) {
       const counts = CALCULATES.has(name)
+        // The subscript in `z[y]=1` is a calculation with what `y` holds.
+        || /^[A-Za-z_]\w*\[[^\]]*[A-Za-z_$`]/.test(read.unquoted)
         || (READS_AGAIN.has(name) && !FILLS.has(name) && rest.some(word => /^-[A-Za-z]*[inEF]/.test(unquoted(word))))
         || (['test', '[', '[['].includes(name) && rest.some(word => /^\$\w+$/.test(word) || CALCULATING_TEST.test(unquoted(word))))
         || (name === 'printf' && (!PLAIN_FORMAT.test(unquoted(rest[0] ?? '')) || /[$`]/.test(expandedPart(rest[0] ?? ''))));
@@ -1761,8 +2189,8 @@ function readAgainIn(segment) {
       whole ||= counts || READS_AGAIN.has(name) || ELEMENT.test(first);
       fills ||= FILLS.has(name);
       // `bash -c 'script' args`: the script calculates with them.
-      const script = SHELLS.has(name) ? rest.findIndex(word => /^-[A-Za-z]*c[A-Za-z]*$/.test(word)) : -1;
-      if (script >= 0) for (const word of rest.slice(script + 2)) own.add(word);
+      const script = SHELLS.has(name) ? shellScripts(name, rest) : null;
+      if (script?.scripts.length) for (const word of rest.slice(script.after)) own.add(word);
     }
   }
   return { words: whole ? all : [...own], calculates, fills };
@@ -1774,11 +2202,12 @@ function readAgainIn(segment) {
  * @returns {Generator<string, void, undefined>}
  */
 function* textReadAgain(segments) {
-  const read = segments.map(segment => ({ segment, ...readAgainIn(segment) }));
+  const read = [...segments, ...segments.flatMap(storedBy)].map(segment => ({ segment, ...readAgainIn(segment) }));
   // A name that the line fills from elsewhere, and a word that a function is called with, can hold any text of the line.
   const anywhere = read.some(each => each.calculates) && read.some(each => each.fills || SUBSTITUTION.test(expandedPart(each.segment)));
   for (const { segment, words, calculates } of read) {
     for (const word of anywhere ? splitWords(segment).map(each => each.text) : words) yield* commandsHeldBy(word, anywhere || calculates);
+    if (anywhere) for (const { texts } of printedBy(segment)) yield* commandsReadIn(texts, true);
   }
 }
 
@@ -1849,17 +2278,20 @@ function commandsOfTexts(texts) {
 export function commandReadings(command, depth = 0, state = { read: new Set(), size: 0, around: null }) {
   const { around } = state;
   const { segments, substitutions, writes, problem, tooDeep } = splitShellCommand(command);
-  const main = readSegments([...segments, ...substitutions], around);
+  // `printf -v c 'rm x'; $c` is `c='rm x'; $c`.
+  const typed = [...segments, ...substitutions];
+  typed.push(...typed.flatMap(storedBy), ...underTheirFile(typed));
+  const main = readSegments(typed, around);
   const misleading = MAY_MISLEAD.some(re => re.test(command))
     || (SUBSTITUTION.test(command) && HIDES_THE_END.test(command))
     || Boolean(problem?.startsWith('an unterminated'));
   const other = misleading ? wordByWord(command, around) : { texts: [], anchored: [], overflow: false, unreadable: null };
   // A script handed to `sh -c` or `eval` is a line of its own, read the same way.
-  const scripts = scriptsOf([...segments, ...substitutions, ...main.valued, ...other.texts]);
+  const scripts = scriptsOf([...typed, ...main.valued, ...other.texts]);
   // What is left of a script without its quotes tells its commands, not where a redirection in it writes.
-  const left = new Set(misleading ? scriptsLeftIn(other.texts) : []);
+  const left = new Set([...(misleading ? scriptsLeftIn(other.texts) : []), ...spelledOut(typed)]);
   for (const script of scripts) left.delete(script);
-  let unreadScripts = depth >= SCRIPT_DEPTH && scripts.length > 0;
+  let unreadScripts = scripts.overflow || (depth >= SCRIPT_DEPTH && scripts.length > 0);
   /** @type {ReturnType<typeof commandReadings>[]} */
   const inner = [];
   for (const script of depth < SCRIPT_DEPTH ? new Set([...scripts, ...left]) : []) {

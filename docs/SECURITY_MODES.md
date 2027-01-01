@@ -60,6 +60,11 @@ variable, and runs the `$(…)` and backticks in it: `ls $[ '$(touch x)' ]` in b
 ([GHSA-p5gf-4c5c-7r7w](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-p5gf-4c5c-7r7w)). `readonly` and approval
 judge the command found there: `[[ 'a[$(date)]' -eq 0 ]]` passes, and the same line with `touch x` does not.
 
+`printf -v y x` sets a variable, as `y=x` does, and so do `printf %n y` and `echo $[y=1]`. `restricted` refuses them, even where `printf`
+is allowed: what a variable holds can decide what runs next, in the same line or in the next one of a session. Up to 4.10.0 it let them
+pass, and `printf -v y 'a[\x24(touch x)]'; printf -v 'z[y]' 1` ran `touch x` in bash
+([GHSA-6pw4-c688-mrx2](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-6pw4-c688-mrx2)).
+
 A comment is a `#` that starts a word, up to the end of its line. It is not part of
 the command it follows, so `ls -l # list; all` is one command, `ls -l`, and an
 apostrophe or a backslash in a comment changes nothing. Up to 4.3.2 comments were

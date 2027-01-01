@@ -329,8 +329,7 @@ const valuesWrite = ({ given }, names) => names.some(name => (given.get(name) ??
  * @type {Map<string, [string, number]>}
  */
 const RUNNERS = new Map(Object.entries({
-  busybox: ['', 0], toybox: ['', 0], chroot: ['', 1], nsenter: ['tSG', 0], unshare: ['', 0], strace: ['aeoOpPsSuUXEI', 0], ltrace: ['aAeFlnopsuwx', 0],
-  taskset: ['', 1], chrt: ['TPD', 1], numactl: ['CNmpi', 0], 'systemd-run': ['puEGMtH', 0], sshpass: ['pfdP', 0], ssh: ['BbcDEeFIiJLlmOopQRSWw', 1], unbuffer: ['', 0], script: ['', 0]
+  busybox: ['', 0], toybox: ['', 0], ltrace: ['aAeFlnopsuwx', 0], sshpass: ['pfdP', 0], ssh: ['BbcDEeFIiJLlmOopQRSWw', 1], unbuffer: ['', 0], script: ['', 0]
 }));
 
 /** What `cmd.exe` and PowerShell call the same things, on a `windows` server only. */

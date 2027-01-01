@@ -5,6 +5,26 @@ All notable changes to MCP SSH Manager will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.10.1] - 2027-01-01
+
+### Security
+
+- **`restricted` let `printf -v` set a variable, and through it run any command**
+  ([GHSA-6pw4-c688-mrx2](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-6pw4-c688-mrx2), reported by @0NE-C0DEMAN).
+  `printf -v y 'a[\x24(touch x)]'` stores a `$(…)` that the line does not show, and `printf -v 'z[y]' 1` makes bash calculate with it, and
+  run it. An allow pattern for `printf` was enough, in one line or in two lines of a session. A `printf -v` is refused now, however its option
+  is written, as `y=x` always was. So are `printf %n y` and `echo $[y=1]`, which set a variable too. `printf` without `-v` works as before.
+- **`readonly` and approval of destructive commands missed a command behind options written another way.** They looked for `-c` or `-u` typed on
+  its own. They now read options as the commands do: grouped (`env -iu X touch x`), quoted (`bash '-c' 'touch x'`), long with the value in the
+  next word (`env --unset X touch x`), or with other options around them (`bash -euo pipefail -c 'touch x'`). More programs that start another
+  one are known (`setpriv`, `gosu`, `sg`…).
+- Both modes also read what `printf` and `echo` write with escapes when the line calculates with it or gives it to a shell
+  (`eval "$(printf '\x74ouch x')"`), and the values of `PROMPT_COMMAND` and `alias`.
+
+### Changed
+
+- In `restricted`, a brace list with a quoted item (`echo {a,'b c'}`) is refused like the others (`echo {a,b}`): it makes several words.
+
 ## [4.10.0] - 2026-12-31
 
 ### Security
