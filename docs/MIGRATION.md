@@ -343,6 +343,11 @@ The engine says which file it left unread: in the log at startup, in
 directory, which is what runs from a checkout read, and your home's, are read
 as before.
 
+Since 4.10.2 the `ssh-manager` command follows the same rule
+([GHSA-w7jp-2h5p-589r](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-w7jp-2h5p-589r)).
+Up to 4.10.1 it read the `.env` of the folder you were in when `~/.ssh-manager/.env` did not exist. It now says on the error output
+which file it left unread, and the three ways above apply, with `SSH_MANAGER_ENV` as the name of the file.
+
 ## Rolling back to 3.8.7
 
 ```bash

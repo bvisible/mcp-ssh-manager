@@ -114,7 +114,8 @@ ssh-manager exec prod1 "df -h | grep /var"
 
 ### Server Configuration (.env)
 
-Servers are stored in `.env` file in your project root:
+Servers are stored in `~/.ssh-manager/.env`, or in the file that `SSH_MANAGER_ENV` names. The `.env` of the folder you are in is not
+read, since a server entry can run a command on your machine; `SSH_MANAGER_TRUST_PROJECT_ENV=1` in your environment reads it all the same:
 
 ```env
 # Production Server

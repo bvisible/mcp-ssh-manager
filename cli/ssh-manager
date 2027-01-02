@@ -147,25 +147,10 @@ cmd_exec() {
         return 1
     fi
     
-    local host=$(get_server_config "$server" "HOST")
-    local user=$(get_server_config "$server" "USER")
-    local port=$(get_server_config "$server" "PORT")
-    local keypath=$(get_server_config "$server" "KEYPATH")
-    
-    port=${port:-22}
-    
-    if [ -z "$host" ] || [ -z "$user" ]; then
-        print_error "Server '$server' not found"
-        return 1
-    fi
-    
-    local ssh_opts="-p $port"
-    if [ -n "$keypath" ]; then
-        ssh_opts="$ssh_opts -i $keypath"
-    fi
+    server_connection "$server" || return 1
     
     print_info "Executing on $server: $command"
-    ssh $ssh_opts "$user@$host" "$command"
+    ssh "${SSH_OPTS[@]}" "$SSH_TARGET" "$command"
 }
 
 # Sync files using rsync
@@ -184,22 +169,9 @@ cmd_sync() {
     # rather than blocking the whole CLI at startup.
     require_command rsync "ssh-manager sync" || return 1
     
-    local host=$(get_server_config "$server" "HOST")
-    local user=$(get_server_config "$server" "USER")
-    local port=$(get_server_config "$server" "PORT")
-    local keypath=$(get_server_config "$server" "KEYPATH")
-    
-    port=${port:-22}
-    
-    if [ -z "$host" ] || [ -z "$user" ]; then
-        print_error "Server '$server' not found"
-        return 1
-    fi
-    
-    local ssh_opts="ssh -p $port"
-    if [ -n "$keypath" ]; then
-        ssh_opts="$ssh_opts -i $keypath"
-    fi
+    server_connection "$server" || return 1
+    local remote_shell
+    remote_shell="$(rsync_shell)"
     
     local rsync_opts="-avz --progress"
     # A pull is -a without -l: the server chooses what it sends, and rsync writes
@@ -210,11 +182,11 @@ cmd_sync() {
     case "$direction" in
         push)
             print_info "Pushing $source to $server:$dest"
-            rsync $rsync_opts -e "$ssh_opts" "$source" "$user@$host:$dest"
+            rsync $rsync_opts -e "$remote_shell" "$source" "$SSH_TARGET:$dest"
             ;;
         pull)
             print_info "Pulling $server:$source to $dest (symbolic links are not copied)"
-            rsync $pull_opts -e "$ssh_opts" "$user@$host:$source" "$dest"
+            rsync $pull_opts -e "$remote_shell" "$SSH_TARGET:$source" "$dest"
             ;;
         *)
             print_error "Invalid direction: $direction (use push or pull)"
@@ -232,25 +204,10 @@ cmd_ssh() {
         return 1
     fi
     
-    local host=$(get_server_config "$server" "HOST")
-    local user=$(get_server_config "$server" "USER")
-    local port=$(get_server_config "$server" "PORT")
-    local keypath=$(get_server_config "$server" "KEYPATH")
-    
-    port=${port:-22}
-    
-    if [ -z "$host" ] || [ -z "$user" ]; then
-        print_error "Server '$server' not found"
-        return 1
-    fi
-    
-    local ssh_opts="-p $port"
-    if [ -n "$keypath" ]; then
-        ssh_opts="$ssh_opts -i $keypath"
-    fi
+    server_connection "$server" || return 1
     
     print_info "Connecting to $server..."
-    ssh $ssh_opts "$user@$host"
+    ssh "${SSH_OPTS[@]}" "$SSH_TARGET"
 }
 
 # Simple tunnel creation
@@ -273,35 +230,21 @@ cmd_tunnel() {
                 return 1
             fi
             
-            local host=$(get_server_config "$server" "HOST")
-            local user=$(get_server_config "$server" "USER")
-            local port=$(get_server_config "$server" "PORT")
-            local keypath=$(get_server_config "$server" "KEYPATH")
-            
-            port=${port:-22}
-            
-            if [ -z "$host" ] || [ -z "$user" ]; then
-                print_error "Server '$server' not found"
-                return 1
-            fi
-            
-            local ssh_opts="-p $port -N -f"
-            if [ -n "$keypath" ]; then
-                ssh_opts="$ssh_opts -i $keypath"
-            fi
+            server_connection "$server" || return 1
+            local ssh_opts=("${SSH_OPTS[@]}" -N -f)
             
             case "$type" in
                 local)
                     print_info "Creating local tunnel: $ports"
-                    ssh $ssh_opts -L "$ports" "$user@$host"
+                    ssh "${ssh_opts[@]}" -L "$ports" "$SSH_TARGET"
                     ;;
                 remote)
                     print_info "Creating remote tunnel: $ports"
-                    ssh $ssh_opts -R "$ports" "$user@$host"
+                    ssh "${ssh_opts[@]}" -R "$ports" "$SSH_TARGET"
                     ;;
                 dynamic)
                     print_info "Creating SOCKS proxy on port $ports"
-                    ssh $ssh_opts -D "$ports" "$user@$host"
+                    ssh "${ssh_opts[@]}" -D "$ports" "$SSH_TARGET"
                     ;;
                 *)
                     print_error "Invalid tunnel type: $type"
@@ -356,6 +299,12 @@ main() {
     local command="$1"
     shift || true
     
+    case "$command" in
+        server|exec|sync|ssh|connect|tunnel|""|-i|--interactive|menu)
+            project_env_notice
+            ;;
+    esac
+
     # Handle commands
     case "$command" in
         server)

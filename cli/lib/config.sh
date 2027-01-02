@@ -5,42 +5,69 @@
 export SSH_MANAGER_HOME="${SSH_MANAGER_HOME:-$HOME/.ssh-manager}"
 export SSH_MANAGER_CONFIG="$SSH_MANAGER_HOME/config.json"
 
-# Resolve .env path with fallback chain (consistent with src/index.js):
+# Which .env is read, as the engine decides it (envFileChoice in src/config-paths.js):
 # 1. SSH_MANAGER_ENV env var (explicit override)
 # 2. ~/.ssh-manager/.env (user config directory — preferred for global installs)
-# 3. $PWD/.env (current working directory)
-# 4. ~/.env (home directory)
-# 5. <project-root>/.env (backward compat for local/dev installs)
+# 3. ~/.env (home directory)
+# 4. <project-root>/.env (backward compat for local/dev installs)
+#
+# The .env of the current folder is none of them unless it is one of these files, or
+# SSH_MANAGER_TRUST_PROJECT_ENV=1 says so: it then comes second, where it used to be.
+# It belongs to whatever project the command is typed in, and a server it defines
+# decides which machine `exec prod` reaches (GHSA-w7jp-2h5p-589r; the engine stopped
+# reading it in 4.3.6). The variable is read from the environment, never from a file.
+SSH_MANAGER_SKIPPED_ENV=""
 if [ -z "$SSH_MANAGER_ENV" ]; then
+    # Resolve project root from script location (works for local installs)
+    if [ -n "$SCRIPT_DIR" ]; then
+        _INSTALL_ENV="$(dirname "$SCRIPT_DIR")/.env"
+    else
+        if [ -L "$0" ]; then
+            _REAL_PATH="$(readlink -f "$0" 2>/dev/null || readlink "$0")"
+        else
+            _REAL_PATH="$0"
+        fi
+        _REAL_DIR="$(cd "$(dirname "$_REAL_PATH")" && pwd)"
+        _INSTALL_ENV="$(dirname "$(dirname "$_REAL_DIR")")/.env"
+    fi
+
+    _TRUST_PROJECT=""
+    if [[ "$SSH_MANAGER_TRUST_PROJECT_ENV" =~ ^[[:space:]]*(1|[Tt][Rr][Uu][Ee]|[Yy][Ee][Ss]|[Oo][Nn])[[:space:]]*$ ]]; then
+        _TRUST_PROJECT=1
+    fi
+    for _PLACED_ENV in "$SSH_MANAGER_HOME/.env" "$HOME/.env" "$_INSTALL_ENV"; do
+        # The same file, links followed.
+        if [ "$PWD/.env" -ef "$_PLACED_ENV" ]; then _TRUST_PROJECT=1; fi
+    done
+
     if [ -f "$SSH_MANAGER_HOME/.env" ]; then
         SSH_MANAGER_ENV="$SSH_MANAGER_HOME/.env"
-    elif [ -f "$PWD/.env" ]; then
+    elif [ -n "$_TRUST_PROJECT" ] && [ -f "$PWD/.env" ]; then
         SSH_MANAGER_ENV="$PWD/.env"
     elif [ -f "$HOME/.env" ]; then
         SSH_MANAGER_ENV="$HOME/.env"
+    elif [ -f "$_INSTALL_ENV" ]; then
+        SSH_MANAGER_ENV="$_INSTALL_ENV"
     else
-        # Resolve project root from script location (works for local installs)
-        if [ -n "$SCRIPT_DIR" ]; then
-            _PROJECT_ENV="$(dirname "$SCRIPT_DIR")/.env"
-        else
-            if [ -L "$0" ]; then
-                _REAL_PATH="$(readlink -f "$0" 2>/dev/null || readlink "$0")"
-            else
-                _REAL_PATH="$0"
-            fi
-            _REAL_DIR="$(cd "$(dirname "$_REAL_PATH")" && pwd)"
-            _PROJECT_ENV="$(dirname "$(dirname "$_REAL_DIR")")/.env"
-        fi
-        if [ -f "$_PROJECT_ENV" ]; then
-            SSH_MANAGER_ENV="$_PROJECT_ENV"
-        else
-            # Default to user config directory (will be created on first server add)
-            SSH_MANAGER_ENV="$SSH_MANAGER_HOME/.env"
-        fi
-        unset _PROJECT_ENV _REAL_PATH _REAL_DIR
+        # Default to user config directory (will be created on first server add)
+        SSH_MANAGER_ENV="$SSH_MANAGER_HOME/.env"
     fi
+    # Said only when it would have been read before, and only for a file that defines a
+    # server: most projects have a .env of their own, with nothing for us in it.
+    if [ -z "$_TRUST_PROJECT" ] && [ ! -f "$SSH_MANAGER_HOME/.env" ] && [ -f "$PWD/.env" ] \
+        && grep -qE '^[[:space:]]*(export[[:space:]]+)?SSH_SERVER_[A-Za-z0-9_-]+_HOST[[:space:]]*=' "$PWD/.env" 2>/dev/null; then
+        SSH_MANAGER_SKIPPED_ENV="$PWD/.env"
+    fi
+    unset _INSTALL_ENV _REAL_PATH _REAL_DIR _TRUST_PROJECT _PLACED_ENV
     export SSH_MANAGER_ENV
 fi
+
+# Say which .env was left unread, and how to have it read. On stderr: a script that
+# reads the output of a command sees what it always saw.
+project_env_notice() {
+    if [ -z "$SSH_MANAGER_SKIPPED_ENV" ]; then return 0; fi
+    print_warning "$SSH_MANAGER_SKIPPED_ENV was not read: the .env of a project is not trusted to name your servers. Move it to $SSH_MANAGER_HOME/.env, name it with SSH_MANAGER_ENV, or set SSH_MANAGER_TRUST_PROJECT_ENV=1 in your environment" >&2
+}
 
 export SSH_MANAGER_ALIASES="$SSH_MANAGER_HOME/aliases.json"
 
@@ -363,36 +390,80 @@ remove_server_from_env() {
     print_success "Server '$name' removed successfully"
 }
 
-# Test SSH connection
-test_ssh_connection() {
-    local server="$1"
-    local host=$(get_server_config "$server" "HOST")
-    local user=$(get_server_config "$server" "USER")
-    local port=$(get_server_config "$server" "PORT")
-    local keypath=$(get_server_config "$server" "KEYPATH")
-    local password=$(get_server_config "$server" "PASSWORD")
+# A value without the blanks around it: a .env line can end with some.
+trimmed() {
+    local value="$1"
+    value="${value#"${value%%[![:space:]]*}"}"
+    printf '%s' "${value%"${value##*[![:space:]]}"}"
+}
 
-    port=${port:-22}
+# The address of server $1 in SSH_TARGET, and the options ssh needs in SSH_OPTS, each
+# value one argument. They used to be pasted into one string that the shell cut at the
+# blanks: a key path of `/dev/null -oProxyCommand=…` was an option, and one that holds
+# a blank did not work at all.
+server_connection() {
+    local server="$1"
+    local host user port keypath
+    host="$(trimmed "$(get_server_config "$server" "HOST")")"
+    user="$(trimmed "$(get_server_config "$server" "USER")")"
+    port="$(trimmed "$(get_server_config "$server" "PORT")")"
+    keypath="$(trimmed "$(get_server_config "$server" "KEYPATH")")"
+    port="${port:-22}"
 
     if [ -z "$host" ] || [ -z "$user" ]; then
-        print_error "Server '$server' not found or incomplete configuration"
+        print_error "Server '$server' not found${2:-}"
+        return 1
+    fi
+    if [[ "$host" == -* ]]; then
+        print_error "The HOST of server '$server' starts with '-', which ssh would read as an option"
+        return 1
+    fi
+    if [[ "$user" == -* ]]; then
+        print_error "The USER of server '$server' starts with '-', which ssh would read as an option"
+        return 1
+    fi
+    if ! [[ "$port" =~ ^[0-9]+$ ]]; then
+        print_error "The PORT of server '$server' is not a number"
         return 1
     fi
 
-    print_info "Testing connection to $server ($user@$host:$port)..."
+    SSH_TARGET="$user@$host"
+    SSH_PORT="$port"
+    SSH_OPTS=(-p "$port")
+    if [ -n "$keypath" ]; then
+        SSH_OPTS+=(-i "$keypath")
+    fi
+}
 
-    local ssh_opts="-o ConnectTimeout=10 -o StrictHostKeyChecking=no"
+# The same options as the one string that `rsync -e` takes. rsync cuts it at the blanks
+# itself, and reads quotes: a quote inside is written twice.
+rsync_shell() {
+    local words="ssh" word quote="'"
+    for word in "${SSH_OPTS[@]}"; do
+        if [[ "$word" == *[[:space:]\'\"]* ]]; then
+            word="$quote${word//$quote/$quote$quote}$quote"
+        fi
+        words="$words $word"
+    done
+    printf '%s' "$words"
+}
+
+# Test SSH connection
+test_ssh_connection() {
+    local server="$1"
+    server_connection "$server" " or incomplete configuration" || return 1
+    local password=$(get_server_config "$server" "PASSWORD")
+
+    print_info "Testing connection to $server ($SSH_TARGET:$SSH_PORT)..."
+
+    local ssh_opts=(-o ConnectTimeout=10 -o StrictHostKeyChecking=no "${SSH_OPTS[@]}")
     local ssh_output=$(mktemp)
     local ssh_status
-
-    if [ -n "$keypath" ]; then
-        ssh_opts="$ssh_opts -i $keypath"
-    fi
 
     if [ -n "$password" ]; then
         # Use sshpass if available
         if command -v sshpass >/dev/null 2>&1; then
-            sshpass -p "$password" ssh $ssh_opts -p "$port" "$user@$host" "echo 'Connection successful'" > "$ssh_output" 2>&1
+            sshpass -p "$password" ssh "${ssh_opts[@]}" "$SSH_TARGET" "echo 'Connection successful'" > "$ssh_output" 2>&1
             ssh_status=$?
         else
             print_warning "sshpass not installed, cannot test password authentication"
@@ -400,7 +471,7 @@ test_ssh_connection() {
             return 1
         fi
     else
-        ssh $ssh_opts -p "$port" "$user@$host" "echo 'Connection successful'" > "$ssh_output" 2>&1
+        ssh "${ssh_opts[@]}" "$SSH_TARGET" "echo 'Connection successful'" > "$ssh_output" 2>&1
         ssh_status=$?
     fi
 
