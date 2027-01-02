@@ -169,8 +169,8 @@ function testANewServerGoesToTheManagerFolder() {
   const at = layout();
   const before = 'APP_ENV=local\n';
   fs.writeFileSync(path.join(at.project, '.env'), before);
-  const script = 'set -e; SCRIPT_DIR="$1"; . "$SCRIPT_DIR/lib/colors.sh"; . "$SCRIPT_DIR/lib/config.sh"; add_server_to_env web w.example.com me password s3cret';
-  const done = spawnSync('/bin/bash', ['-c', script, 'bash', path.join(install, 'cli')], { cwd: at.project, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: at.home } });
+  const script = 'set -e; . "$SCRIPT_DIR/lib/colors.sh"; . "$SCRIPT_DIR/lib/config.sh"; add_server_to_env web w.example.com me password s3cret';
+  const done = spawnSync('/bin/bash', ['-c', script], { cwd: at.project, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: at.home, SCRIPT_DIR: path.join(install, 'cli') } });
   assert.equal(done.status, 0, done.stderr);
   assert.equal(fs.readFileSync(path.join(at.project, '.env'), 'utf8'), before, 'a password is not written into the .env of a project');
   assert.match(fs.readFileSync(path.join(at.manager, '.env'), 'utf8'), /SSH_SERVER_WEB_PASSWORD=.*s3cret/);
