@@ -170,6 +170,8 @@ keeps you able to go back at every step:
 4. **Decide how far an agent can go on each server.** `readonly` refuses every
    mutating tool; `restricted` runs only commands matching your allow patterns.
    Both already existed in 3.8 — see [SECURITY_MODES.md](SECURITY_MODES.md).
+   Since 4.11.0, **Strict reads** on top of either refuses every command that is
+   not known to read.
 5. **Require your approval where it matters.** **Servers → the server →
    Approval → Destructive requests** (or **Everything but reads**, or **Every
    request**). The agent pauses until you decide, seeing the command in full. When approval is required and the application is

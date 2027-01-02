@@ -25,7 +25,7 @@
 [![Desktop app downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fbvisible%2Fmcp-ssh-manager%2Fstats%2Fdesktop.json&style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/latest)
 [![GitHub stars](https://img.shields.io/github/stars/bvisible/mcp-ssh-manager?style=flat-square&color=c04500)](https://github.com/bvisible/mcp-ssh-manager/stargazers)
 [![MCP Toplist](https://mcptoplist.com/badge/io.github.bvisible%2Fmcp-ssh-manager.svg)](https://mcptoplist.com/server/io.github.bvisible%2Fmcp-ssh-manager)
-[![Version](https://img.shields.io/badge/release-4.10.2-c04500?style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.10.2)
+[![Version](https://img.shields.io/badge/release-4.11.0-c04500?style=flat-square)](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.11.0)
 [![Claude Code](https://img.shields.io/badge/Claude_Code-Compatible-5A67D8?style=flat-square&logo=anthropic)](https://claude.ai/code)
 [![OpenAI Codex](https://img.shields.io/badge/OpenAI_Codex-Compatible-00A67E?style=flat-square&logo=openai)](https://openai.com/codex)
 [![MCP](https://img.shields.io/badge/MCP-Server-orange?style=flat-square)](https://modelcontextprotocol.io)
@@ -58,9 +58,9 @@ An MCP SSH server is the most dangerous tool you can hand an agent: a shell on m
 
 ## Choose your workspace
 
-**Desktop application (`4.10.2`):** one installation with its own runtime,
+**Desktop application (`4.11.0`):** one installation with its own runtime,
 terminal, file browser and server settings. No separate Node.js or npm
-installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.10.2):
+installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.11.0):
 
 | Platform | File | Signature |
 |---|---|---|
@@ -68,7 +68,7 @@ installation. [Download it](https://github.com/bvisible/mcp-ssh-manager/releases
 | Windows x64 / arm64 | `…-setup.exe` | **Not code-signed yet.** Windows shows *"Windows protected your PC"*: *More info → Run anyway*. Check the file against the SHA-256 in `release-manifest-win32.json` on the release (`ssh-manager app` does it for you). Signing comes in a later release. |
 | Linux x64 | `.deb`, `.AppImage` | Unsigned, as Linux packages usually are |
 
-**Already using npm / the CLI?** `npm update -g mcp-ssh-manager` brings 4.10.2,
+**Already using npm / the CLI?** `npm update -g mcp-ssh-manager` brings 4.11.0,
 and the V4 engine runs without an interface, from your existing `.env`, TOML or
 process variables — no automatic import, no forced wizard, no approval prompt
 unless you enable one per server. The one behaviour that tightens is **SSH
@@ -754,6 +754,8 @@ The hero animation ships twice, light and dark, swapped by `<picture>` on `prefe
 ---
 
 ## What's new
+
+**[4.11.0](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.11.0) — strict reads: on the servers you choose, only commands known to read run.** `readonly` names what writes and lets through what it does not know, such as a script or `python3 -c`. Turn on *Strict reads* under the mode of a server, or set `STRICT_READS=true`, and whatever is not a known read is refused, with the reason. It is off by default, and it refuses a lot: it suits an agent that looks at a server ([how it works](docs/SECURITY_MODES.md#strict-reads-only-what-is-known-to-read-runs)). This version also fixes a flaw of `readonly`: `git -c gc.recentObjectsHook=…` names a command that git can run during a fetch, and it was let through ([GHSA-q78v-fwgg-5h9v](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-q78v-fwgg-5h9v), reported by @hgrgr).
 
 **[4.10.2](https://github.com/bvisible/mcp-ssh-manager/releases/tag/v4.10.2) — three security fixes: `restricted`, `readonly`, and the `ssh-manager` command.** bash keeps the last argument of a command in `_`, and a calculation that names it, `$[_]`, runs the `$(…)` in its subscript. With `echo` allowed, one line ran any command on a server whose shell is bash ([GHSA-2h6j-j579-3gfm](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-2h6j-j579-3gfm), reported by @hgrgr). It is refused now, with the other names that the shell fills by itself (`BASH_REMATCH`, `DIRSTACK`…) and what runs an earlier line again (`fc -s`, `set -H`). Two more flaws, both reported by @htilly, are fixed. `readonly` let `git`, `sed`, `tar`, `sort` and others run a command or write a file through one of their options, such as `git -c core.pager='…'` or `sed -n 'w f'` ([GHSA-jq5g-9j66-5q55](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-jq5g-9j66-5q55)). The `ssh-manager` command read the `.env` of the folder it was started in, whose entries could run a command on your machine ([GHSA-w7jp-2h5p-589r](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-w7jp-2h5p-589r)): if your servers are in the `.env` of a project, move it to `~/.ssh-manager/.env` or name it with `SSH_MANAGER_ENV`.
 
