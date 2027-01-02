@@ -25,7 +25,7 @@ import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
 import fs from 'fs';
-import { READONLY_BLOCKED_TOOLS, COMMAND_BEARING_TOOLS, evaluatePolicy } from './policy.js';
+import { READONLY_BLOCKED_TOOLS, COMMAND_BEARING_TOOLS, effectiveMode, evaluatePolicy } from './policy.js';
 import { powershellReadings } from './powershell-reading.js';
 import { onlyReads, onlyReadsOnWindows } from './reading-commands.js';
 import { commandReadings } from './shell-segments.js';
@@ -359,7 +359,7 @@ export function buildRequest(serverConfig, toolName, sanitizedArgs, command) {
     server: serverConfig?.name,
     host: serverConfig?.host,
     user: serverConfig?.user,
-    mode: serverConfig?.mode || 'unrestricted',
+    mode: effectiveMode(serverConfig),
     tool: toolName,
     command,
     destructive: !isReadOnlyAction(toolName, sanitizedArgs) && isDestructive(toolName, command, serverConfig?.platform),

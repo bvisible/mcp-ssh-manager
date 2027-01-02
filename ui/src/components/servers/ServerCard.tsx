@@ -224,10 +224,10 @@ function ServerProtection({ server }: { server: ServerConfig }) {
   const asks = approval === 'always' ? tr("Approval: every request") : approval === 'except-reads' ? tr("Approval: all but reads") : tr("Approval: destructive")
   // In a narrow row it gives way after the address, never by breaking a line out of its colour.
   return <div className="flex min-w-0 shrink-[0.3] flex-wrap items-center gap-1.5">
-    {server.mode === 'readonly'
-      ? <span data-protection className={cn(chip, 'bg-info-light font-bold text-info')}>{tr("Read only")}</span>
-      : server.mode === 'restricted'
-        ? <span data-protection className={cn(chip, 'bg-warning-light font-bold text-warning')}>{tr("Restricted")}</span>
+    {server.mode === 'restricted'
+      ? <span data-protection className={cn(chip, 'bg-warning-light font-bold text-warning')}>{server.strictReads ? tr("Restricted to reads") : tr("Restricted")}</span>
+      : server.mode === 'readonly' || server.strictReads
+        ? <span data-protection className={cn(chip, 'bg-info-light font-bold text-info')}>{server.strictReads ? tr("Strict read only") : tr("Read only")}</span>
         : <span data-protection className={cn(chip, 'border border-border text-muted-foreground')}>{tr("Unrestricted")}</span>}
     {approval === 'never'
       ? <span data-protection className={cn(chip, 'border border-border text-muted-foreground')}>{tr("Approval off")}</span>

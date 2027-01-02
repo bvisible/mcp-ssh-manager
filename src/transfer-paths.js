@@ -29,6 +29,7 @@
 import fs from 'fs';
 import path from 'path';
 import { expandHomePath, managerHome } from './config-paths.js';
+import { effectiveMode } from './policy.js';
 
 const CONFINED_MODES = new Set(['readonly', 'restricted']);
 
@@ -42,7 +43,7 @@ const CONFINED_MODES = new Set(['readonly', 'restricted']);
  * The transfer policy of a server for a tool, or null when its local paths are
  * not filtered.
  *
- * @param {{mode?: string, transferRoot?: string}|null|undefined} serverConfig
+ * @param {{mode?: string, strictReads?: boolean, transferRoot?: string}|null|undefined} serverConfig
  * @param {string} toolName - ssh_download, ssh_upload, ssh_sync or ssh_deploy
  * @returns {TransferPolicy|null}
  */
@@ -51,7 +52,7 @@ export function transferPolicy(serverConfig, toolName) {
   if (configured) return { root: path.resolve(expandHomePath(configured)), explicit: true };
   // Without a named root only the download is held to the default one: the
   // upload, the sync and the deploy cannot run at all in these two modes.
-  if (toolName === 'ssh_download' && CONFINED_MODES.has(String(serverConfig?.mode ?? '').toLowerCase())) {
+  if (toolName === 'ssh_download' && CONFINED_MODES.has(String(effectiveMode(serverConfig)).toLowerCase())) {
     return { root: path.join(managerHome(), 'transfers'), explicit: false };
   }
   return null;

@@ -11,7 +11,7 @@ description: |
 MCP SSH Manager lets an operator constrain what an agent may do, per server.
 A refusal is the system working, not a bug to route around.
 
-## The three answers you can get
+## The answers you can get
 
 **"Policy denied: Tool X is disabled (mode: readonly)"** — the server is
 read-only. Mutating tools (`ssh_deploy`, `ssh_upload`, `ssh_execute_sudo`,
@@ -20,6 +20,12 @@ read-only. Mutating tools (`ssh_deploy`, `ssh_upload`, `ssh_execute_sudo`,
 **"Policy denied: ... matches built-in destructive pattern"** or **"does not
 match the allow patterns"** — the server is `restricted`. The operator listed
 what may run there, and this is not on the list.
+
+**"... (strict reads): "X" is not known to only read, as it is used here"** — only
+commands on a closed list of reads run there. Look for a plain one that answers
+the same question: `grep`, `awk` or `jq` instead of a Python line, several calls
+instead of a loop or `$(…)`. If none does, say so. Do not hide the command in
+another one.
 
 **"Refused by the operator"** — a human saw the command in the control plane and
 said no. That is a person, not a rule.

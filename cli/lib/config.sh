@@ -150,7 +150,7 @@ load_servers() {
 # The settings of a server, as the engine reads them (src/config-loader.js; a test
 # keeps the two lists in step). A server's lines are found by these names and never
 # by the bare prefix: removing "prod" used to remove the lines of "prod_eu" too.
-SERVER_ENV_FIELDS="HOST USER PASSWORD KEYPATH CERTPATH AGENT_PUBLIC_KEY_PATH PASSPHRASE PORT DEFAULT_DIR SUDO_PASSWORD DESCRIPTION GROUP PLATFORM PROXYJUMP PROXYCOMMAND FORWARD_AGENT ANNOUNCE_AGENT TRANSFER_ROOT MODE ALLOW_PATTERNS DENY_PATTERNS AUDIT_LOG APPROVAL"
+SERVER_ENV_FIELDS="HOST USER PASSWORD KEYPATH CERTPATH AGENT_PUBLIC_KEY_PATH PASSPHRASE PORT DEFAULT_DIR SUDO_PASSWORD DESCRIPTION GROUP PLATFORM PROXYJUMP PROXYCOMMAND FORWARD_AGENT ANNOUNCE_AGENT TRANSFER_ROOT MODE STRICT_READS ALLOW_PATTERNS DENY_PATTERNS AUDIT_LOG APPROVAL"
 
 # Copy stdin to stdout without the lines of server $1 (upper case) whose setting is
 # in $2 (space separated). With a file as $3, its lines take the place of the first
@@ -257,6 +257,7 @@ add_server_to_env() {
     local mode="${8:-}"
     local allow_patterns="${9:-}"
     local audit_log="${10:-}"
+    local strict_reads="${11:-}"
 
     local name_upper="$(echo "$name" | tr '[:lower:]' '[:upper:]')"
 
@@ -297,6 +298,9 @@ add_server_to_env() {
         # keep generated .env diff-free for users who skip these prompts.
         if [ -n "$mode" ] && [ "$mode" != "unrestricted" ]; then
             env_line "SSH_SERVER_${name_upper}_MODE" "$mode" || exit 1
+        fi
+        if [ "$strict_reads" = "true" ]; then
+            env_line "SSH_SERVER_${name_upper}_STRICT_READS" "true" || exit 1
         fi
         if [ -n "$allow_patterns" ]; then
             env_line "SSH_SERVER_${name_upper}_ALLOW_PATTERNS" "$allow_patterns" quote || exit 1

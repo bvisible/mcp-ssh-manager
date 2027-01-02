@@ -67,7 +67,8 @@ Rules that matter:
   own terminal.
 - **Offer a safety mode** for servers that matter. `SSH_SERVER_<NAME>_MODE=readonly`
   refuses every tool that changes the server; `restricted` allows only commands
-  matching `SSH_SERVER_<NAME>_ALLOW_PATTERNS`. The default, `unrestricted`, allows
+  matching `SSH_SERVER_<NAME>_ALLOW_PATTERNS`. Adding `SSH_SERVER_<NAME>_STRICT_READS=true`
+  refuses every command not known to read, scripts included. The default, `unrestricted`, allows
   everything. See `docs/SECURITY_MODES.md`.
 - **Do not overwrite** an existing `~/.ssh-manager/.env`: it may already hold the
   user's servers. Append to it, and leave existing blocks as they are.

@@ -28,7 +28,8 @@ more groups are enabled (`ssh-manager tools list`), prefer the specific tool ove
 - `ssh_execute` runs `cd -- '<cwd, or the server's default directory>' && <your command>`.
   Pass `cwd` when the default is wrong. A missing directory fails the whole call.
 - A server can be in `readonly` mode (destructive commands and uploads refused) or `restricted`
-  mode (only commands matching its patterns). A refusal is the configuration working: do not
+  mode (only commands matching its patterns). With strict reads on, only commands known to read
+  run: no script, no `python3 -c`, no `$(…)`, no redirection to a file. A refusal is the configuration working: do not
   look for a way around it, ask whoever owns the server.
 
 ## Writing the command

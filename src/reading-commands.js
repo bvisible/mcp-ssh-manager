@@ -613,6 +613,26 @@ export function readCommands(command) {
   return commands.length ? commands : null;
 }
 
+/** How much of a name is repeated in a refusal. */
+const SHOWN = 60;
+
+/**
+ * Why a line is not known to read, in words for the one who sent it, or null when it is.
+ * @param {string} command
+ * @param {boolean} windows
+ * @returns {string|null}
+ */
+export function whyNotARead(command, windows) {
+  if (windows ? onlyReadsOnWindows(command) : onlyReads(command)) return null;
+  const unknown = windows ? undefined : readCommands(command)?.find(words => !readsOnly(words, 0));
+  if (unknown) {
+    const [{ text }] = unknown;
+    return `"${text.length > SHOWN ? `${text.slice(0, SHOWN)}…` : text}" is not known to only read, as it is used here`;
+  }
+  return windows ? 'it is not made only of commands that are known to read'
+    : 'it is more than commands that are known to read, joined by |, &&, || or ; (no $(…), backtick, redirection to a file, here-document, group, loop nor variable that is set)';
+}
+
 /** @param {string} line @param {number} depth @returns {boolean} */
 function lineReads(line, depth) {
   const commands = readCommands(line);

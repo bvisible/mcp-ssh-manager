@@ -1698,6 +1698,9 @@ export class ControlPlane {
       if (payload.mode && !VALID_MODES.has(payload.mode)) {
         return this.#json(res, 400, { error: 'Invalid security mode' });
       }
+      if (payload.strictReads !== undefined && typeof payload.strictReads !== 'boolean') {
+        return this.#json(res, 400, { error: 'strictReads is true or false' });
+      }
       if (payload.approval && !VALID_APPROVAL_MODES.has(payload.approval)) {
         return this.#json(res, 400, { error: 'Invalid approval mode' });
       }

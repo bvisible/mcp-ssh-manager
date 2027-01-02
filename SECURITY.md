@@ -47,9 +47,31 @@ maintainer infrastructure.
 
 ## Scope Notes
 
-`mcp-ssh-manager` executes commands on remote hosts on behalf of an AI assistant.
-Reports are especially valuable when a tool documented as read-only or safe
-(for example `ssh_db_list`, `ssh_db_query`, or any tool permitted under the
-`readonly` / `restricted` per-server security modes) can be made to execute
-arbitrary commands, escalate privileges, or exfiltrate data on the configured
-SSH target.
+`mcp-ssh-manager` executes commands on remote hosts on behalf of an AI assistant. What a server allows is set per
+server, and not every setting is a barrier. The ones that are decide what is a vulnerability.
+
+**Please report in private**, whatever the version it started in:
+
+- a server with **strict reads** on (`STRICT_READS`, since 4.11.0) that runs something other than a read, or runs a command its
+  list does not know;
+- a server in `restricted` mode that runs a command none of its allow patterns matches, or writes a file through a redirection;
+- a tool that the mode of the server disables and that runs anyway;
+- an argument of a tool that becomes a command on the server (`ssh_db_list`, `ssh_tail`, `ssh_service_status`…), and a query that
+  `ssh_db_query` accepts and that writes;
+- an approval that is skipped, or asked for something else than what runs;
+- a file written or read on your own machine outside the folder that the settings allow, or a secret of the vault that leaks;
+- anything that lets a server, a cloned repository or a web page act on the machine that runs the engine.
+
+**Please open a public issue**, as for any bug:
+
+- a command line that writes and that **`readonly` lets through while strict reads is off**. `readonly` names the commands
+  that write, and a list of what is forbidden is never complete: it does not look into a script or an interpreter, and says so.
+  It is a guard rail against accidents. We fix what is reported, in the next version, with a line in the changelog and no advisory.
+  The same goes for approval of destructive requests, which uses the same list;
+- a command that only reads and that a mode refuses.
+
+Turn on strict reads where `readonly` has to hold, and connect with an account that cannot write where nothing may go wrong.
+See [docs/SECURITY_MODES.md](docs/SECURITY_MODES.md#strict-reads-only-what-is-known-to-read-runs).
+
+Two things are not defects of this project: what an account can do once a command is allowed, and what the programs of the server do
+when they are asked to read (`ls` is the `ls` of that machine, `git status` follows the settings of that repository).

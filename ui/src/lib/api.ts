@@ -79,6 +79,8 @@ export interface ServerConfig {
   accounts?: ServerAccount[];
   /** SSH Manager additions, absent from TransHub's model. */
   mode?: 'unrestricted' | 'readonly' | 'restricted';
+  /** Only what is known to read runs, on top of the mode. Without a mode the server is read only. */
+  strictReads?: boolean;
   approval?: 'never' | 'destructive' | 'except-reads' | 'always';
   description?: string;
   proxyJump?: string;
@@ -120,6 +122,7 @@ interface VaultServer {
   defaultDir?: string;
   group?: string;
   mode?: ServerConfig['mode'];
+  strictReads?: boolean;
   approval?: ServerConfig['approval'];
   accounts?: ServerAccount[];
   description?: string;
@@ -155,6 +158,7 @@ function toServerConfig(server: VaultServer): ServerConfig {
     defaultDirectory: server.defaultDir,
     category: server.group,
     mode: server.mode,
+    strictReads: server.strictReads,
     approval: server.approval,
     accounts: server.accounts,
     description: server.description,
@@ -219,6 +223,7 @@ export const servers = {
       defaultDir: config.defaultDirectory,
       group: config.category,
       mode: config.mode,
+      strictReads: config.strictReads,
       approval: config.approval,
       description: config.description,
       proxyJump: config.proxyJump,

@@ -29,6 +29,8 @@ export function ServerDialog({ server, prefill, onClose, onSaved }: {
   const hasOtherCredential = Boolean(draft.password || draft.privateKey?.trim() || draft.forwardAgent);
   const willDropSaved = usesAgentKey && Boolean(draft.hasPassword || server?.privateKey?.trim());
   const renaming = Boolean(server && draft.name && draft.name !== server.name);
+  // A server that only carries the switch is read only to the engine, so the form says so. Choosing "Unrestricted" turns it off.
+  const mode = draft.strictReads && (draft.mode ?? 'unrestricted') === 'unrestricted' ? 'readonly' : draft.mode ?? 'unrestricted';
   const [agentSocket, setAgentSocket] = useState<boolean | null>(null);
   useEffect(() => {
     if (!usesAgentKey || agentSocket !== null) return;
@@ -87,7 +89,10 @@ export function ServerDialog({ server, prefill, onClose, onSaved }: {
           <fieldset className="grid gap-3 rounded-lg border border-border bg-sidebar p-3">
             <legend className="flex items-center gap-1.5 px-1 text-sm font-medium"><ShieldCheck className="h-4 w-4" /> {tr("Agent permissions")}</legend>
             <div className="grid grid-cols-2 gap-3">
-              <Field label={tr("Mode")}><select className={selectClass} value={draft.mode ?? 'unrestricted'} onChange={e => set('mode', e.target.value as ServerConfig['mode'])}>
+              <Field label={tr("Mode")}><select className={selectClass} value={mode} onChange={e => {
+                const chosen = e.target.value as ServerConfig['mode'];
+                setDraft(current => ({ ...current, mode: chosen, ...(chosen === 'unrestricted' && current.strictReads && { strictReads: false }) }));
+              }}>
                 <option value="unrestricted">{tr("Unrestricted")}</option><option value="readonly">{tr("Read only")}</option><option value="restricted">{tr("Restricted")}</option>
               </select></Field>
               <Field label={tr("Approval")}><select className={selectClass} value={draft.approval ?? 'never'} onChange={e => set('approval', e.target.value as ServerConfig['approval'])}>
@@ -99,15 +104,20 @@ export function ServerDialog({ server, prefill, onClose, onSaved }: {
               : tr("Agents can work without this interface. Turn on approval when you want to review their requests.")}</p>
             {draft.approval === 'except-reads' && <p className="text-xs leading-relaxed text-muted-foreground">
               {tr("Commands recognized as reads run without asking: status, logs, files. Anything that writes, any script and any command it does not know waits for you.")}</p>}
-            {draft.mode === 'readonly' && <p className="text-xs leading-relaxed text-muted-foreground">
+            {mode === 'readonly' && !draft.strictReads && <p className="text-xs leading-relaxed text-muted-foreground">
               {tr("Read only refuses the tools and the common commands that change something. It is a guard rail, not a guarantee: a script or a program can still write. Use an account that cannot write when you need certainty.")}</p>}
-            {draft.mode === 'restricted' && <>
+            {mode !== 'unrestricted' && <div className="grid gap-1.5">
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.strictReads ?? false} onChange={e => set('strictReads', e.target.checked)} /> {tr("Strict reads")}</label>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {tr("Only commands known to read run: status, logs, files. Scripts, interpreters, web and database requests, and any command it does not know are refused.")}</p>
+            </div>}
+            {mode === 'restricted' && <>
               <Patterns label={tr("Allowed command patterns")} value={draft.allowPatterns} onChange={value => set('allowPatterns', value)} />
               <p className="text-xs text-muted-foreground">{tr("One regular expression per line. With no allowed patterns, all commands are refused.")}</p>
             </>}
-            {((draft.mode ?? 'unrestricted') !== 'unrestricted' || (draft.denyPatterns?.length ?? 0) > 0) && <>
+            {(mode !== 'unrestricted' || (draft.denyPatterns?.length ?? 0) > 0) && <>
               <Patterns label={tr("Denied command patterns")} value={draft.denyPatterns} onChange={value => set('denyPatterns', value)} />
-              <p className="text-xs text-muted-foreground">{(draft.mode ?? 'unrestricted') === 'unrestricted'
+              <p className="text-xs text-muted-foreground">{mode === 'unrestricted'
                 ? tr("One regular expression per line. They are not applied in Unrestricted mode.")
                 : tr("One regular expression per line. A command that matches one is refused.")}</p>
             </>}

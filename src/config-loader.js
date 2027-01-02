@@ -65,6 +65,7 @@ export function declaredOutsideVault(loader, held) {
  * @property {string} [transferRoot] The only folder the local side of ssh_download, ssh_upload and ssh_sync may use. Unset: no limit in unrestricted mode, and ~/.ssh-manager/transfers for ssh_download in readonly and restricted mode.
  * @property {boolean} [announceAgent] Send AI_AGENT=mcp-ssh-manager on each command channel. Unset defers to SSH_MANAGER_ANNOUNCE_AGENT (off by default); false keeps a host silent even when that is on.
  * @property {string} [mode] Security mode: `unrestricted`, `readonly` or `restricted`.
+ * @property {boolean} [strictReads] Only run what is known to read, whatever the mode (see policy.js). Without a mode the server is `readonly`.
  * @property {string} [approval] Human approval mode: `never`, `destructive`, `except-reads` or `always`.
  * @property {string[]} [allowPatterns] Regex sources allowed in `restricted` mode.
  * @property {string[]} [denyPatterns] Regex sources always refused.
@@ -119,6 +120,21 @@ function parseOptionalBool(raw) {
   if (['true', '1', 'yes', 'on'].includes(value)) return true;
   if (['false', '0', 'no', 'off'].includes(value)) return false;
   return undefined;
+}
+
+/**
+ * The switch that limits a server to what is known to read. The one boolean that fails closed: it was written to hold
+ * an agent back, so a value that is not understood (`ture`) turns it on, with a warning, and does not leave the server open.
+ * @param {any} raw
+ * @param {string} serverName
+ * @returns {boolean|undefined} Undefined when it is not set
+ */
+function parseStrictReads(raw, serverName) {
+  if (raw === undefined || raw === null) return undefined;
+  const chosen = String(raw).trim() === '' ? false : parseOptionalBool(String(raw));
+  if (chosen !== undefined) return chosen;
+  logger.warn(`STRICT_READS of server "${serverName}" is ${JSON.stringify(raw)}, which is neither true nor false: it is taken as true.`);
+  return true;
 }
 
 export class ConfigLoader {
@@ -339,6 +355,7 @@ export class ConfigLoader {
           announceAgent: parseOptionalBool(serverConfig.announce_agent),
           transferRoot: serverConfig.transfer_root,
           mode,
+          strictReads: parseStrictReads(serverConfig.strict_reads, normalizedName),
           // approval is deliberately NOT read here — see loadEnvConfig below.
 
           allowPatterns: tomlAllow,
@@ -421,6 +438,9 @@ export class ConfigLoader {
           announceAgent: parseOptionalBool(env[`SSH_SERVER_${match[1]}_ANNOUNCE_AGENT`]),
           transferRoot: env[`SSH_SERVER_${match[1]}_TRANSFER_ROOT`],
           mode,
+          // Kept from a lower source that turned it on, unless this one says `false`: a server declared again
+          // in the environment, for its address or its key, must not lose what holds the agent back.
+          strictReads: parseStrictReads(env[`SSH_SERVER_${match[1]}_STRICT_READS`], serverName) ?? this.servers.get(serverName)?.strictReads,
           // approval is deliberately NOT read from files. It is the switch
           // that makes an agent stop and wait for a human, and a switch that
           // lives in a plain-text file next to the code is a switch the agent
@@ -516,6 +536,7 @@ export class ConfigLoader {
       // Only emit security fields if they diverge from defaults — keeps generated
       // TOML files clean for users who never opted in.
       if (server.mode && server.mode !== 'unrestricted') serverConfig.mode = server.mode;
+      if (server.strictReads) serverConfig.strict_reads = true;
       if (server.allowPatterns && server.allowPatterns.length > 0) {
         serverConfig.allow_patterns = server.allowPatterns;
       }
@@ -569,6 +590,7 @@ export class ConfigLoader {
       if (server.mode && server.mode !== 'unrestricted') {
         lines.push(`SSH_SERVER_${upperName}_MODE=${server.mode}`);
       }
+      if (server.strictReads) lines.push(`SSH_SERVER_${upperName}_STRICT_READS=true`);
       if (server.allowPatterns && server.allowPatterns.length > 0) {
         lines.push(`SSH_SERVER_${upperName}_ALLOW_PATTERNS="${server.allowPatterns.join(';')}"`);
       }

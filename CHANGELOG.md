@@ -5,6 +5,23 @@ All notable changes to MCP SSH Manager will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Strict reads, a switch per server: only commands known to read run, and everything else is refused.** `readonly` names what writes and
+  lets through what it does not know: `python3 x.py`, `./deploy.sh`, an option nobody listed. With `STRICT_READS=true` (`strict_reads = true`
+  in TOML, a box under the mode in the server's form), a command runs only when every program in it, with the options it is given, is on the
+  closed list that approval for everything but reads already uses. Tunnels, database queries and background jobs are refused too. It is added
+  to the mode, `readonly` or `restricted`, and can only refuse more. **Off by default: a server that does not set it behaves as before.** An
+  older engine that shares the vault ignores it and applies the mode alone. See
+  [Strict reads](docs/SECURITY_MODES.md#strict-reads-only-what-is-known-to-read-runs).
+
+### Changed
+
+- **`SECURITY.md` says which settings are barriers.** Strict reads and `restricted` are: please report a way around them in private. `readonly`
+  on its own is a guard rail, as its documentation always said, so a command it lets through is now an ordinary bug, for a public issue.
+
 ## [4.10.2] - 2027-01-02
 
 ### Security

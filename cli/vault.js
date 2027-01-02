@@ -232,7 +232,8 @@ async function cmdList(store) {
     const s = raw.servers[name];
     const secrets = SECRET_FIELDS.filter(f => s[f]).map(f => f.replace('Password', ' password'));
     const auth = s.keyPath ? `key ${s.keyPath}` : (secrets.length ? 'password' : `${YELLOW}no credential${RESET}`);
-    const mode = s.mode && s.mode !== 'unrestricted' ? `  ${YELLOW}[${s.mode}]${RESET}` : '';
+    const limits = [s.mode !== 'unrestricted' && s.mode, s.strictReads && 'strict reads'].filter(Boolean).join(', ');
+    const mode = limits ? `  ${YELLOW}[${limits}]${RESET}` : '';
     console.log(`  ${name.padEnd(16)} ${String(s.user || '?')}@${String(s.host || '?')}:${s.port || 22}  ${DIM}${auth}${RESET}${mode}`);
     if (secrets.length) console.log(`  ${' '.repeat(16)} ${DIM}encrypted: ${secrets.join(', ')}${RESET}`);
   }
@@ -266,7 +267,11 @@ async function cmdAdd(store, name) {
   if (sudo) config.sudoPassword = sudo;
 
   const mode = await ask('Security mode — unrestricted / readonly / restricted [unrestricted]: ');
-  if (mode && mode !== 'unrestricted') config.mode = mode;
+  if (mode && mode !== 'unrestricted') {
+    config.mode = mode;
+    const strict = await ask('Strict reads: run only commands known to read, and refuse scripts, python, curl… (y/N): ');
+    if (/^y(?:es)?$/i.test(strict.trim())) config.strictReads = true;
+  }
 
   store.setServer(name, config);
   console.log(`\n${GREEN}✓${RESET} "${name.toLowerCase()}" saved, secrets encrypted.`);

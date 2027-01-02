@@ -136,6 +136,22 @@ try {
     assert.equal(fs.readFileSync(file, 'utf8'), '\n# Server: web\nSSH_SERVER_WEB_HOST=10.0.0.9\nSSH_SERVER_WEB_USER=root\nSSH_SERVER_WEB_PORT=22\nSSH_SERVER_WEB_PASSWORD=p@ss w0rd!\nSSH_SERVER_WEB_DESCRIPTION="My server"\n', 'a plain value is written byte for byte as it always was');
     ok(`${values.length} awkward values are written so that dotenv and the CLI read them back as they were; ordinary ones are written as before`);
 
+    // The wizard, answered as a person would: strict reads is asked only when a mode was chosen, and written only on a yes.
+    const wizard = (mode, ...answers) => {
+      fs.writeFileSync(file, '');
+      const done = spawnSync('bash', [path.join(repo, 'cli/ssh-manager'), 'server', 'add'], {
+        encoding: 'utf8', input: ['web', 'h.example', 'u', '22', '1', '/k', '', mode, ...answers, '', 'y', 'n', ''].join('\n'),
+        env: { ...process.env, HOME: scratch, SSH_MANAGER_ENV: file, SSH_MANAGER_HOME: path.join(scratch, 'home') },
+      });
+      assert.equal(done.status, 0, done.stdout + done.stderr);
+      return [read(file).SSH_SERVER_WEB_MODE, read(file).SSH_SERVER_WEB_STRICT_READS, /Strict reads:\s+on\b/.test(done.stdout)];
+    };
+    assert.deepEqual(wizard('readonly', 'y'), ['readonly', 'true', true]);
+    assert.deepEqual(wizard('readonly', ''), ['readonly', undefined, false]);
+    assert.deepEqual(wizard('restricted', '^ls ', 'y'), ['restricted', 'true', true]);
+    assert.deepEqual(wizard(''), [undefined, undefined, false]);
+    ok('`server add` turns on strict reads when asked, and never otherwise');
+
     fs.writeFileSync(file, '');
     // Quotes in the middle of a bare value are fine (they are in the list above). A value that
     // has to be quoted AND holds all three characters cannot be written: refused, not mangled.

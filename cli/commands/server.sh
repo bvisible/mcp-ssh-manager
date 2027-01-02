@@ -53,6 +53,7 @@ cmd_server_add() {
     # ── Security mode (v3.5.0+) — fully optional, defaults preserve pre-v3.5.0 behavior ──
     # Pressing Enter on every prompt below produces an .env entry identical to v3.4.1.
     local mode=""
+    local strict_reads=""
     local allow_patterns=""
     local audit_log=""
     echo
@@ -67,6 +68,11 @@ cmd_server_add() {
     if [ "$mode" = "restricted" ]; then
         print_info "Allow patterns: ';'-separated list of regex (e.g. '^docker (ps|logs);^kubectl get ')"
         prompt_input "ALLOW_PATTERNS (required for restricted)" "" "allow_patterns"
+    fi
+
+    if [ "$mode" != "unrestricted" ]; then
+        print_info "Strict reads: only commands known to read run, and everything else is refused (scripts, python, curl…)"
+        if prompt_yes_no "Turn on strict reads?" "n"; then strict_reads="true"; fi
     fi
 
     print_info "Audit log: absolute file path to append a JSONL audit record per tool call"
@@ -89,6 +95,9 @@ cmd_server_add() {
     if [ "$mode" != "unrestricted" ]; then
         print_table_row "Mode:" "$mode"
     fi
+    if [ "$strict_reads" = "true" ]; then
+        print_table_row "Strict reads:" "on"
+    fi
     if [ -n "$allow_patterns" ]; then
         print_table_row "Allow patterns:" "$allow_patterns"
     fi
@@ -98,7 +107,7 @@ cmd_server_add() {
 
     echo
     if prompt_yes_no "Save this configuration?" "y"; then
-        add_server_to_env "$server_name" "$host" "$user" "$auth_type" "$auth_value" "$port" "$description" "$mode" "$allow_patterns" "$audit_log"
+        add_server_to_env "$server_name" "$host" "$user" "$auth_type" "$auth_value" "$port" "$description" "$mode" "$allow_patterns" "$audit_log" "$strict_reads"
         
         echo
         if prompt_yes_no "Test connection now?" "y"; then

@@ -26,6 +26,9 @@ attacks, layered between the MCP client and the SSH session.
 | `readonly` | Blocks mutating tools at the tool level (`ssh_upload`, `ssh_deploy`, `ssh_sync`, `ssh_execute_sudo`, `ssh_backup_create/restore/schedule`, `ssh_db_import/dump`, `ssh_key_manage` write actions, `ssh_alert_setup` set, `ssh_process_manager kill`). For `ssh_execute` / `ssh_execute_sudo` / `ssh_execute_group` / `ssh_session_send`, refuses the common commands that write (see [below](#what-readonly-refuses-in-a-command)), pipe-to-sh, redirections outside `/tmp`, and any command that matches a `DENY_PATTERNS` regex. |
 | `restricted` | All readonly blocks plus: **every command on the line** must match at least one `ALLOW_PATTERNS` regex, and neither the line nor any command in it may match a `DENY_PATTERNS` regex. **DENY wins over ALLOW**. Command substitution and redirections that write a file are refused. With no `ALLOW_PATTERNS`, every command is refused (fail-closed). |
 
+`readonly` and `restricted` take a switch on top, **[strict reads](#strict-reads-only-what-is-known-to-read-runs)**: only what is known
+to read runs. `readonly` alone is a guard rail. With the switch, it refuses what it does not know.
+
 ### How a command line is checked in `restricted` mode
 
 The line is split into the commands it would run — at `;`, `&&`, `||`, `|`, `&`
@@ -136,6 +139,51 @@ The barrier is an account that cannot write; `restricted`, which runs only what 
 
 `DENY_PATTERNS` are applied in `readonly` too since 4.8.0, on top of this list. Before, only `restricted` read them, although
 the form of a server offered them in both modes. `unrestricted` still reads none.
+
+### Strict reads: only what is known to read runs
+
+Since 4.11.0. `readonly` names what writes, and lets the rest through: `python3 x.py`, `./deploy.sh`, a program or an option nobody
+listed. `STRICT_READS=true` on a server turns that round. A command runs only when every program in it, and every option given
+to it, is known to read. Everything else is refused, and the refusal names the command:
+
+```
+Policy denied: Command refused on server "prod" (strict reads): "python3" is not known to only read, as it is used here.
+This server only runs what is known to read.
+```
+
+| Runs | Refused |
+|---|---|
+| `df -h`, `ps aux`, `ls -la /srv`, `cat f`, `tail -n 100 f \| grep error` | `python3 x.py`, `node -e …`, `./deploy.sh`, `bash x.sh`, `make` |
+| `find . -name '*.log' -mtime -7`, `awk '{print $1}' f`, `sed -n '1,20p' f` | `find . -delete`, `awk 'BEGIN{system("…")}'`, `sed -i …` |
+| `systemctl status x`, `journalctl -u x`, `docker ps`, `docker logs x`, `kubectl get pods` | `systemctl restart x`, `docker exec x sh`, `kubectl apply` |
+| `git status`, `git log --oneline -5`, `git diff --stat` | `git fetch`, any `git -c …`, `git log --ext-diff` |
+| several reads joined by `\|`, `&&`, `\|\|` or `;` | `$(…)`, backticks, a loop, a subshell, a variable that is set, `> f`, even to `/tmp` |
+| | `curl`, `wget`, `mysql`, `psql`, `redis-cli`, `ssh`: what they reach can be written to |
+
+- **It is added to the mode.** In `readonly`, a command has to pass both. In `restricted`, it has to match an allow pattern *and* be a
+  known read, so a pattern that is too wide (`^git `, `^find `) opens less. Deny patterns still apply. On a server without a mode, the
+  switch makes it `readonly`.
+- **Tools too.** `ssh_health_check`, `ssh_service_status`, `ssh_monitor`, `ssh_tail`, `ssh_db_list`, `ssh_backup_list`, sessions,
+  `ssh_download` (into the [transfer root](#where-the-file-tools-may-write-on-this-machine-the-transfer-root)) and the reading actions of
+  `ssh_process_manager`, `ssh_alert_setup` and `ssh_key_manage` run. Beyond what `readonly` disables, it refuses `ssh_tunnel_create`
+  (a tunnel reaches services that can be written to), `ssh_db_query` ([a query can call a function no list knows](#what-a-query-can-reach))
+  and a job in the background, which writes its output to a file.
+- **Expect refusals.** It is the list of [approval for everything but reads](#approval-for-everything-but-reads), and it is meant to refuse
+  too much rather than too little. Of 40,000 commands taken from real sessions, `readonly` let 6 in 10 through, and this list 3 in 10. The others
+  were mostly programs or options it does not know, and lines with `$(…)` or a here-document. If a read you need
+  is refused, open an issue. To be asked instead of refused, leave the switch off and choose that approval.
+- **A value that is not understood turns it on**, with a warning in the log: `STRICT_READS=ture` must not leave a server open. `false`,
+  `0`, `no`, `off` and an empty value turn it off. When a server is declared in two places, the switch holds unless the one that wins says `false`.
+- **An engine older than 4.11.0 ignores it**, and applies the mode alone. Set the mode as well, and update every engine that shares the vault.
+
+What it does not do:
+
+- It does not hide anything. `cat ~/.ssh/id_ed25519` and `printenv` are reads.
+- It trusts the server: `ls` runs the `ls` of that machine, `service x status` the script of that service, and `git status` what
+  the settings of that repository say. Someone who can already write there can make a read do something else.
+- A few reads leave a trace of their own: `git status` refreshes an index, `iptables -L` can load a kernel module.
+
+The account stays the last barrier: one that cannot write does not depend on any list.
 
 ### What the shell does to a command before it runs it
 
@@ -277,6 +325,7 @@ SSH_SERVER_PROD_KEYPATH=~/.ssh/id_ed25519
 
 # Security mode (optional — omit to keep pre-v3.5.0 behavior)
 SSH_SERVER_PROD_MODE=readonly
+SSH_SERVER_PROD_STRICT_READS=true   # optional: refuse what is not known to read
 SSH_SERVER_PROD_AUDIT_LOG=/var/log/mcp-ssh-prod.jsonl
 
 # DENY_PATTERNS are read in readonly and restricted mode, ALLOW_PATTERNS in restricted only
@@ -296,6 +345,7 @@ user = "deploy"
 key_path = "~/.ssh/id_ed25519"
 
 mode = "restricted"
+strict_reads = true        # optional: refuse what is not known to read
 allow_patterns = ["^docker (ps|logs|inspect)", "^kubectl get ", "^systemctl status "]
 deny_patterns = [" -f $", "--force"]
 audit_log = "/var/log/mcp-ssh-prod.jsonl"
@@ -417,13 +467,15 @@ SSH_SERVER_PROD_HOST=prod.example.com
 SSH_SERVER_PROD_USER=observer
 SSH_SERVER_PROD_KEYPATH=~/.ssh/observer_ed25519
 SSH_SERVER_PROD_MODE=readonly
+SSH_SERVER_PROD_STRICT_READS=true
 SSH_SERVER_PROD_AUDIT_LOG=~/.ssh-manager/audit/prod.jsonl
 ```
 
 The agent can run `ls`, `cat`, `df`, `ps`, `journalctl`, `docker ps`,
-`kubectl get`, etc. — but `rm`, `mv`, `sudo`, redirect-to-`/etc/`, `pipe | sh`,
-`systemctl restart`, `apt install`, etc. all return a `Policy denied` error
-to the MCP client.
+`kubectl get`, etc. Everything else returns a `Policy denied` error to the MCP
+client: `rm`, `sudo`, `systemctl restart`, and also a script, `python3 -c …` or
+`curl`. Without `STRICT_READS`, `readonly` refuses the commands it knows to
+write and lets these last three through.
 
 ### CI bot with a tight allowlist
 
@@ -557,7 +609,8 @@ Good to know:
   (encoded payloads, indirection via shell variables, quoting tricks nested in one
   another, etc.). This holds for approval `destructive` too. Treat `readonly`
   as protection against accidents and prompt injection of the common form,
-  not as an unbreakable shell escape. `restricted` is the stronger of the two:
+  not as an unbreakable shell escape: [strict reads](#strict-reads-only-what-is-known-to-read-runs) is the one that
+  refuses what it does not know. `restricted` is the stronger of the two modes:
   every command must be one you allowed, so keep its patterns narrow — an
   allowed interpreter (`^python`, `^bash`, `^sh`) allows everything.
 - **A deny pattern cannot follow what only the remote machine knows.** A glob

@@ -13,12 +13,17 @@
  *                   that write a file are refused: they run or change things the
  *                   patterns never see.
  *
+ * `strictReads` (STRICT_READS) is a switch on top of the mode: only what is known to read runs, and what nobody
+ * listed is refused. The two modes above judge what they know, and let the rest of a command line through or leave
+ * it to the patterns; this one does not.
+ *
  * Returns { allowed: boolean, reason?: string } — never throws. Callers translate
  * a refusal into an MCP-level error response.
  */
 
 import { logger } from './logger.js';
 import { powershellReadings, readApartByPowerShell } from './powershell-reading.js';
+import { whyNotARead } from './reading-commands.js';
 import { cmdletWrites, writingCommand } from './readonly-commands.js';
 import { commandReadings, commandsIn, commandWordProblem, nameSetBy, splitShellCommand } from './shell-segments.js';
 
@@ -284,14 +289,55 @@ function evaluateTunnelCreate(serverConfig, mode, args) {
 }
 
 /**
+ * The tools that run on a server with `strictReads`, besides the ones that carry a command. A tool that is not here is
+ * refused, so a new one has to be placed. Not `ssh_tunnel_create`, which reaches services that can be written to, nor
+ * `ssh_db_query`: a query can call a function of the database that no list knows.
+ */
+const STRICT_READ_TOOLS = new Set([
+  'ssh_health_check', 'ssh_service_status', 'ssh_monitor', 'ssh_tail', 'ssh_db_list', 'ssh_backup_list', 'ssh_session_start',
+  'ssh_connection_status', 'ssh_download', 'ssh_process_manager:read', 'ssh_alert_setup:read', 'ssh_key_manage:read',
+]);
+
+/**
+ * The mode that applies. `strictReads` on a server without a mode makes it read only: somebody who turned it on did not
+ * mean a server without limits.
+ * @param {any} serverConfig
+ * @returns {string}
+ */
+export function effectiveMode(serverConfig) {
+  const mode = serverConfig?.mode || MODE_UNRESTRICTED;
+  return serverConfig?.strictReads && mode === MODE_UNRESTRICTED ? MODE_READONLY : mode;
+}
+
+/**
+ * What `strictReads` refuses, after the mode has let it through.
+ * @param {any} serverConfig
+ * @param {string} toolName
+ * @param {string} [command]
+ * @param {any} [args]
+ * @returns {{allowed: boolean, reason?: string}}
+ */
+function evaluateStrictReads(serverConfig, toolName, command, args) {
+  const refuse = (/** @type {string} */ what) => ({ allowed: false, reason: `${what}. This server only runs what is known to read.` });
+  if (!COMMAND_BEARING_TOOLS.has(toolName)) {
+    return STRICT_READ_TOOLS.has(toolName) ? { allowed: true }
+      : refuse(`Tool "${toolName}" is disabled on server "${serverConfig.name}" (strict reads)`);
+  }
+  const refused = `Command refused on server "${serverConfig.name}" (strict reads)`;
+  if (typeof command !== 'string') return refuse(`${refused}: no command was given`);
+  if (args?.background) return refuse(`${refused}: a background job writes its output to a file on the server`);
+  const why = whyNotARead(command, String(serverConfig.platform).toLowerCase() === 'windows');
+  return why === null ? { allowed: true } : refuse(`${refused}: ${why}`);
+}
+
+/**
  * Whether commands on this server are checked or asked about before they run.
  * What is read then has to be what runs.
  * @param {any} serverConfig
  * @returns {boolean}
  */
 export function commandsAreChecked(serverConfig) {
-  const mode = serverConfig?.mode;
-  if (mode && mode !== MODE_UNRESTRICTED) return true;
+  if (effectiveMode(serverConfig) !== MODE_UNRESTRICTED) return true;
   return String(serverConfig?.approval ?? 'never').toLowerCase() !== 'never';
 }
 
@@ -382,6 +428,20 @@ function windowsReading(serverConfig, toolName, command, args) {
  * @returns {{ allowed: boolean, reason?: string }}
  */
 export function evaluatePolicy(serverConfig, toolName, command, args) {
+  const verdict = evaluateMode(serverConfig, toolName, command, args);
+  // Last, and only on what the mode lets through: the switch can refuse more, and never less.
+  return verdict.allowed && serverConfig?.strictReads ? evaluateStrictReads(serverConfig, toolName, command, args) : verdict;
+}
+
+/**
+ * What the mode of the server says. Same arguments and result as `evaluatePolicy`.
+ * @param {any} serverConfig
+ * @param {string} toolName
+ * @param {string} [command]
+ * @param {any} [args]
+ * @returns {{ allowed: boolean, reason?: string }}
+ */
+function evaluateMode(serverConfig, toolName, command, args) {
   // Applies to approval too, which leaves the mode unrestricted.
   const rewritten = rewritingCharacter(serverConfig, toolName, command);
   if (rewritten) return rewritten;
@@ -390,8 +450,8 @@ export function evaluatePolicy(serverConfig, toolName, command, args) {
 
   // Backward-compat fast path: no server config, missing mode, or unrestricted mode
   // → identical behavior to pre-v3.5.0. Not a single regex is compiled or matched.
-  const mode = serverConfig && serverConfig.mode;
-  if (!mode || mode === MODE_UNRESTRICTED) {
+  const mode = effectiveMode(serverConfig);
+  if (mode === MODE_UNRESTRICTED) {
     return { allowed: true };
   }
 

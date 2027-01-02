@@ -331,11 +331,14 @@ Other SSH MCP servers hand the agent a shell and wish you luck. This one assumes
 | Mode | What the agent can do |
 |---|---|
 | `unrestricted` *(default)* | Everything. Same as any other SSH MCP server, zero overhead. |
-| `readonly` | Mutating tools are refused outright — no deploy, no upload, no sudo, no database import. So are the common commands that write (`rm`, `touch`, `cp`, `sed -i`, `git pull`, `docker run`…) and the ones your deny patterns match. Reads still work. **A guard rail, not a guarantee**: a script or an interpreter can still write, so use an account that cannot when you need certainty. |
+| `readonly` | Mutating tools are refused outright — no deploy, no upload, no sudo, no database import. So are the common commands that write (`rm`, `touch`, `cp`, `sed -i`, `git pull`, `docker run`…) and the ones your deny patterns match. Reads still work. **A guard rail, not a guarantee**: a script or an interpreter can still write. |
 | `restricted` | Every command must match an allow pattern **and** no deny pattern. Anything else is refused before it reaches the host. |
+
+Need more than a guard rail? Turn on **strict reads** for that server: only commands *known* to read run (`df`, `tail`, `journalctl`, `docker ps`, `git log`…), and whatever it does not know is refused, script and interpreter included. An account that cannot write remains the surest barrier.
 
 ```env
 SSH_SERVER_PROD_MODE=readonly
+SSH_SERVER_PROD_STRICT_READS=true
 SSH_SERVER_STAGING_MODE=restricted
 SSH_SERVER_STAGING_ALLOW_PATTERNS=^systemctl (status|restart) myapp$;^tail -n \d+ /var/log/
 SSH_SERVER_PROD_AUDIT_LOG=~/.ssh-manager/audit.jsonl
