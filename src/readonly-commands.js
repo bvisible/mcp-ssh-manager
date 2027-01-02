@@ -305,7 +305,7 @@ const BY_OPTIONS = new Map(Object.entries({
   'update-alternatives': words => !['--display', '--list', '--query', '--get-selections'].some(option => words.includes(option)),
   'ssh-keygen': words => !has(optionsOf(words, 'fEFt'), 'lFyB'),
   '7z': words => ZIP7_WRITES.has(words[0]),
-  dpkg: words => has(optionsOf(words, 'f'), 'irP', ['--install', '--unpack', '--configure', '--remove', '--purge', '--set-selections', '--clear-selections', '--add-architecture', '--remove-architecture']),
+  dpkg: words => has(optionsOf(words), 'irP', ['--install', '--unpack', '--configure', '--remove', '--purge', '--set-selections', '--clear-selections', '--add-architecture', '--remove-architecture']),
   rpm: words => {
     const options = optionsOf(words, '', ['--import']);
     return !has(options, 'qVKE', ['--query', '--verify', '--checksig', '--eval']) && has(options, 'iUFe', ['--install', '--upgrade', '--freshen', '--erase', '--import', '--rebuilddb', '--initdb']);

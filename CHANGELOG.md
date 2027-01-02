@@ -43,7 +43,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `dpkg -W -f='${Package}\n'` passes in `readonly`. Its format was read as the option `-P`.
 - `ssh-manager server add`, run in the folder of a project, no longer writes the server into the `.env` of that project.
 
 ## [4.10.1] - 2027-01-01

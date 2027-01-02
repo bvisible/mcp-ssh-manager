@@ -332,12 +332,17 @@ const psqlText = value => psqlActs(value ?? '');
 /** @type {Act} */
 const mysqlText = value => mysqlActs(value ?? '');
 
+/** @param {string} file */
+const isKnownHosts = file => {
+  const at = file.lastIndexOf('known_hosts');
+  return at >= 0 && /^[\w.-]*"?$/.test(file.slice(at));
+};
 /** What `ssh -o` sets that runs something, here or at the other end. @type {Act} */
 const sshSetting = (setting, judge) => {
   // ssh takes `=` for a blank, and a name between quotes.
   const [, key = '', value = ''] = /^[^A-Za-z]*([A-Za-z0-9]+)[\s"=]*([\s\S]*)$/.exec(setting ?? '') ?? [];
   if (/^(?:proxy|local|knownhosts|remote)command$/i.test(key)) return value.toLowerCase() !== 'none' && runs(value, judge);
-  return /^userknownhostsfile$/i.test(key) && value.split(/\s+/).some(file => !/^"?none"?$|known_hosts[\w.-]*"?$/.test(file) && !judge.mayWrite(file));
+  return /^userknownhostsfile$/i.test(key) && value.split(/\s+/).some(file => !/^"?none"?$/.test(file) && !isKnownHosts(file) && !judge.mayWrite(file));
 };
 /** @type {Spec} */
 const SSH = { values: 'BbcDeFIiJLlmOPpQRSWw', acts: [['o', sshSetting], ['E', writes]] };
@@ -436,7 +441,7 @@ function nginx(words, judge) {
   if (!words.some(word => /^-[A-Za-z?]*[tTvVh?s]/.test(word))) return 'start';
   const at = words.findIndex(word => /^-[qtT]*g/.test(word));
   const directives = at < 0 ? '' : words[at].replace(/^-[qtT]*g/, '') || (words[at + 1] ?? '');
-  if (!/^(?:\s*(?:daemon|master_process|worker_processes|user|env)\s[^;{}]*;?)*\s*$/.test(directives)) return '-g';
+  if (!directives.split(';').every(each => /^(?:(?:daemon|master_process|worker_processes|user|env)\s[^{}]*)?$/.test(each.trim()))) return '-g';
   return firstActing(readOptions(words, { values: 'cgps', acts: [['e', writes]] }).given, judge);
 }
 
