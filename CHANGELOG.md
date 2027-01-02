@@ -5,7 +5,7 @@ All notable changes to MCP SSH Manager will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [4.10.2] - 2027-01-01
+## [4.10.2] - 2027-01-02
 
 ### Security
 
@@ -19,6 +19,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or the next line of a session can. `echo 'a[$(touch x)]'` is refused in `readonly`, and `echo '$(touch x)'` still passes.
 - `${_}` with an operator (`${_:0}`, `${!_}`, `${_@P}`) is refused as `$_` is. So is what runs an earlier line again, or has bash replace `!$` by its
   text without the quotes: `fc -s`, `fc` with an editor, `set -H`, `bash -o histexpand`. `fc -l` and `history` pass. Approval asks about them.
+- **`readonly` let a program that reads run any command, or write a file, through one of its options**
+  ([GHSA-jq5g-9j66-5q55](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-jq5g-9j66-5q55), reported by @htilly).
+  `git -c core.fsmonitor='touch x' status`, `git fetch --upload-pack=…`, `sed -n '1e touch x'`, `tar tf a.tar --checkpoint-action=exec=…`,
+  `sort --compress-program=…`, `rsync -n -e …` and `ssh -o ProxyCommand=…` ran a command. `git diff --output=f`, `sed -n 'w f'`, `wget -o f`
+  and `curl -K c` wrote a file. `readonly` now reads these options as the programs do: cut short (`--outp=f`), grouped, or with the value in
+  the next word. It judges the command of an option by the rules of the line itself, and its file as the target of a redirection, so
+  `rsync -n -e 'ssh -p 2222'`, `tar -I zstd -tf a` and `git -c core.pager=cat log` still pass. The same holds for nearly fifty programs
+  (`sqlite3`, `psql`, `mysql`, `openssl`, `zip`, `docker`, `kubectl`, `helm`…) and for the variables that hold a command or name a file
+  (`GIT_SSH_COMMAND`, `PAGER`, `RSYNC_RSH`, `GIT_TRACE`…).
+- **The `ssh-manager` command still read the `.env` of the folder it was started in, and a server entry could run a command on your machine**
+  ([GHSA-w7jp-2h5p-589r](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-w7jp-2h5p-589r), reported by @htilly).
+  4.3.6 had closed this in the engine only. With no `~/.ssh-manager/.env`, `ssh-manager exec`, `ssh`, `sync`, `tunnel` and `server test` took
+  their servers from the `.env` of a cloned repository, and a `KEYPATH` such as `/dev/null -oProxyCommand=./x` became an option of `ssh`. The
+  file of a project is no longer read, and a value of an entry is only ever one word. **If your servers are in the `.env` of a project**, the
+  command says which file it left unread: move it to `~/.ssh-manager/.env`, name it with `SSH_MANAGER_ENV`, or set
+  `SSH_MANAGER_TRUST_PROJECT_ENV=1`.
+
+### Changed
+
+- `readonly` refuses a few lines it let through: `git format-patch` without `--stdout`, `git -c` with a setting it does not know, `nginx` without
+  an option, `script` without `/dev/null`, and the command that `ssh` runs at the other end when it could not be checked on the line itself.
+
+### Fixed
+
+- `dpkg -W -f='${Package}\n'` passes in `readonly`. Its format was read as the option `-P`.
+- `ssh-manager server add`, run in the folder of a project, no longer writes the server into the `.env` of that project.
 
 ## [4.10.1] - 2027-01-01
 
