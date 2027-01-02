@@ -111,6 +111,8 @@ Since 4.8.0 it refuses them too, by name and by what they are asked to do:
 | `docker run`, `docker pull`, `docker compose up`, `kubectl apply`, `helm upgrade` | `docker ps`, `docker logs`, `docker compose ps`, `kubectl get`, `helm list` |
 | package managers that install, update or remove; `systemctl`, `supervisorctl`, `pm2`, `nginx -s` that act | the same ones that list or show |
 | `mysql -e`, `psql -c`, `sqlite3` with a statement that writes; `redis-cli set` | the same with a `SELECT` or a `SHOW`; `redis-cli get` |
+| an option that runs a command which is refused: `git -c core.pager='touch x'`, `tar -I 'touch x'`, `rsync -n -e ./x` | `git -c core.pager=cat`, `tar -I zstd`, `rsync -n -e 'ssh -p 2222'` |
+| an option that writes a file: `git diff --output=f`, `sed -n 'w f'`, `curl --trace f`, `wget -o f` | the same to `/dev/null`, `/dev/stdout` or a plain path under `/tmp` |
 
 The command that `docker exec`, `kubectl exec`, `ssh`, `chroot`, `strace` or `busybox` runs is judged as well, and so are those
 behind `env`, `xargs`, `find -exec`, `sh -c`, `eval` and `trap`. A name in capitals counts (`RM`), since macOS runs it. On a
@@ -118,8 +120,18 @@ behind `env`, `xargs`, `find -exec`, `sh -c`, `eval` and `trap`. A name in capit
 and those of `cmd.exe` (`del`, `copy`, `taskkill`…) are refused. Apart from redirections, `sort -o`, `curl -o`, `wget -O` and
 `openssl -out`, a command that writes under `/tmp` is refused like any other.
 
+Since 4.10.2 the options of these programs are read as the programs read them: cut short (`--outp=f`), grouped (`-no f`), with the value
+after `=` or in the next word
+([GHSA-jq5g-9j66-5q55](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-jq5g-9j66-5q55)).
+The command in an option is judged as a line of its own, and a program of the current folder or of `/tmp` is refused there, since nothing
+on the line says it is started. A setting that `git -c` is given and that is not known to be harmless is refused. The variables that hold a
+command (`GIT_SSH_COMMAND`, `GIT_EXTERNAL_DIFF`, `PAGER`, `RSYNC_RSH`, `LESSOPEN`…) or name a file (`GIT_TRACE`, `HISTFILE`…) are judged
+the same way.
+
 **It is still a guard rail.** It cannot know what a script (`./deploy.sh`, `make`, `npm run build`), an interpreter
 (`python3 -c`, `awk`, `node`), a statement sent on standard input (`mysql < f.sql`) or a program it has no entry for will do.
+Nor does it read a file that a program takes its orders from: `sed -f`, `ssh -F`, the settings in a repository or in a home folder (`HOME`),
+or what `PATH`, `LD_PRELOAD`, `BASH_ENV` and the option variables of interpreters point to.
 The barrier is an account that cannot write; `restricted`, which runs only what you listed, comes next.
 
 `DENY_PATTERNS` are applied in `readonly` too since 4.8.0, on top of this list. Before, only `restricted` read them, although
@@ -556,7 +568,8 @@ Good to know:
   `xargs`, `env`, `nice`, `timeout`, `sed`, `awk`, `tar`, `git`, `make`, an editor.
   **If an allow pattern admits one of them, a deny pattern is a guard rail, not a
   boundary:** allow it only with the arguments you mean (`^find [^ ]+ -name [^ ]+$`),
-  or not at all.
+  or not at all. The reading of options that `readonly` does is not applied to an allow pattern: `^git ` in
+  `restricted` allows `git -c core.pager='…'` and `git diff --output=f` too. Write `^git (status|log|diff)( [\w./][\w./-]*)*$`, which takes no option.
 - **Aliases are expanded before policy evaluation** — you can't bypass a DENY
   by hiding `rm` behind an alias defined via `ssh_command_alias`.
 - **No transport-level / per-client policies.** All clients see the same

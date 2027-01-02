@@ -2318,9 +2318,14 @@ function commandsOfTexts(texts) {
     const line = withoutRedirections(text) ?? text;
     if (seen.has(line)) continue;
     seen.add(line);
-    const found = commandsIn(wordsOfCommand(line).map(word => (/['"\\]/.test(word) ? readOne(word).read.unquoted : word)));
+    const words = wordsOfCommand(line).map(word => (/['"\\]/.test(word) ? readOne(word).read.unquoted : word));
+    const found = commandsIn(words);
     overflow ||= found.overflow;
     commands.push(...found);
+    // `GIT_PAGER='rm x' git log` sets a variable that git runs, as `export GIT_PAGER='rm x'` does.
+    const set = words.findIndex(word => !ASSIGNMENT.test(word) && !BEFORE_A_COMMAND.has(word) && word !== '');
+    const assigned = (set < 0 ? words : words.slice(0, set)).filter(word => ASSIGNMENT.test(word));
+    if (assigned.length) commands.push(['export', ...assigned]);
   }
   return { commands, overflow };
 }

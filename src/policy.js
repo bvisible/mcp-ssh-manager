@@ -142,6 +142,10 @@ function isReadonlyWriteTarget(target) {
   return !/(?:^|\/)\.\.(?:\/|$)/.test(plain);
 }
 
+/** How deep the commands held by options are followed, and how many of them on a line. */
+const OPTION_DEPTH = 4;
+const OPTION_COUNT = 200;
+
 /**
  * The first command that writes, among those a line starts.
  * @param {{commands: string[][], overflow: boolean}} read
@@ -150,7 +154,33 @@ function isReadonlyWriteTarget(target) {
  */
 function commandThatWrites({ commands, overflow }, windows) {
   if (overflow) return 'a command among more than are read';
-  const context = { mayWrite: isReadonlyWriteTarget, windows, commandsIn, commandsOf: line => commandReadings(line).commands().commands };
+  /** @type {Map<string, boolean>} */
+  const judged = new Map();
+  let depth = 0;
+  const context = {
+    mayWrite: isReadonlyWriteTarget, windows, commandsIn,
+    /** @param {string} line */
+    commandsOf: line => commandReadings(line).commands().commands,
+    /**
+     * Whether a command held by an option would be refused as a line of its own. One that holds another, and so on, is
+     * followed to a depth, and so many of them on a line: past that the line is refused.
+     * @param {string} line
+     */
+    refuses: line => {
+      const known = judged.get(line);
+      if (known !== undefined) return known;
+      if (depth >= OPTION_DEPTH || judged.size >= OPTION_COUNT) return true;
+      judged.set(line, true);
+      depth++;
+      const { finds, commands: inner, unreadable, writes } = commandReadings(line);
+      const found = inner();
+      const refused = Boolean(unreadable) || found.overflow || READONLY_DENY_REGEX.some(finds) || writes.some(target => !isReadonlyWriteTarget(target))
+        || found.commands.some(words => writingCommand(words, context) !== null);
+      depth--;
+      judged.set(line, refused);
+      return refused;
+    }
+  };
   return commands.map(words => writingCommand(words, context)).find(Boolean);
 }
 

@@ -3,11 +3,14 @@
  *
  * Up to 4.7.0 `touch`, `cp`, `mkdir`, `sed -i` or `crontab -r` ran on a server in `readonly`
  * (GHSA-rrpr-849w-7qr5). A command is judged here by its name, where one starts, and by its options:
- * `grep install dpkg.log` and `tar tf a.tar` read, `install a b` and `tar xf a.tar` write.
+ * `grep install dpkg.log` and `tar tf a.tar` read, `install a b` and `tar xf a.tar` write. The options with which a program
+ * that reads runs another one, or writes a file, are in `acting-options.js`.
  *
  * It is a guard rail, as the list is. It does not know every program, nor what a script, an
  * interpreter or a program of your own does. Only an account that cannot write is a guarantee.
  */
+
+import { actingOption, actingVariable, sshCommand, tarWords } from './acting-options.js';
 
 /** @param {string} words */
 const setOf = words => new Set(words.trim().split(/\s+/));
@@ -19,7 +22,7 @@ const ALWAYS = setOf(`
   ed ex vi vim nvim nano pico emacs joe
   useradd adduser userdel deluser usermod groupadd addgroup groupdel delgroup groupmod gpasswd chpasswd chsh chfn vipw vigr
   batch atrm umount swapoff insmod rmmod modprobe setenforce mkswap growpart resize2fs xfs_growfs
-  lvcreate lvremove lvextend lvreduce lvresize lvrename lvchange vgcreate vgremove vgextend vgreduce vgrename pvcreate pvremove pvresize pvmove
+  dpkg-reconfigure lvcreate lvremove lvextend lvreduce lvresize lvrename lvchange vgcreate vgremove vgextend vgreduce vgrename pvcreate pvremove pvresize pvmove
   createdb dropdb createuser dropuser mysqlimport`);
 
 /** Programs that are asked to do something by a word, and the words that write. */
@@ -41,7 +44,7 @@ const VERBS = new Map(Object.entries({
   gem: 'install uninstall update cleanup',
   composer: 'install i update u upgrade require remove create-project dump-autoload dumpautoload self-update',
   cargo: 'install uninstall',
-  helm: 'install upgrade uninstall delete rollback',
+  helm: 'install upgrade uninstall delete rollback create package pull fetch push test',
   mysqladmin: 'create drop kill password reload refresh shutdown start-slave stop-slave start-replica stop-replica flush-hosts flush-logs flush-privileges flush-status flush-tables flush-threads',
   kubectl: 'apply create delete edit patch replace scale drain cordon uncordon taint label annotate set run expose autoscale cp debug',
   apachectl: 'start stop restart graceful graceful-stop',
@@ -51,13 +54,13 @@ const VERBS = new Map(Object.entries({
 /** Programs that are another one by its name. */
 const SAME_AS = new Map(Object.entries({
   'apt-get': 'apt', aptitude: 'apt', dnf: 'yum', microdnf: 'yum', pip3: 'pip', pnpm: 'npm', podman: 'docker', nerdctl: 'docker', oc: 'kubectl',
-  apache2ctl: 'apachectl', ip6tables: 'iptables', 'ip6tables-restore': 'iptables-restore', mariadb: 'mysql', 'mariadb-admin': 'mysqladmin', gsed: 'sed', gtar: 'tar', bsdtar: 'tar', gfind: 'find',
+  apache2ctl: 'apachectl', ip6tables: 'iptables', 'ip6tables-restore': 'iptables-restore', mariadb: 'mysql', 'mariadb-admin': 'mysqladmin', 'mariadb-dump': 'mysqldump', gsed: 'sed', gtar: 'tar', bsdtar: 'tar', gfind: 'find',
   gunzip: 'gzip', bzip2: 'gzip', bunzip2: 'gzip', xz: 'gzip', unxz: 'gzip', lzma: 'gzip', unlzma: 'gzip', zstd: 'gzip', unzstd: 'gzip', lz4: 'gzip', compress: 'gzip', uncompress: 'gzip'
 }));
 
 /** Options with a value that stand before the word that says what to do. */
 const VALUED_FIRST = new Map(Object.entries({
-  git: ['-C', '-c', '--git-dir', '--work-tree', '--namespace'],
+  git: ['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--attr-source', '--shallow-file'],
   docker: ['-H', '-c', '-l', '--host', '--context', '--config', '--log-level', '-f', '--file', '-p', '--project-name', '--profile', '--env-file', '--project-directory'],
   kubectl: ['-n', '--namespace', '--context', '--kubeconfig', '--cluster', '--user', '-s', '--server', '-l', '--selector', '-f', '--filename', '-c', '--container'],
   helm: ['-n', '--namespace', '--kube-context', '--kubeconfig'],
@@ -70,17 +73,29 @@ const DOCKER_OBJECTS = setOf('container image volume network builder buildx serv
 const DOCKER_OBJECT_WRITES = setOf('connect disconnect remove deploy up scale rollback init join leave unlock promote demote enable disable install upgrade set use sign revoke annotate bake add unlock-key ca');
 const COMPOSE_WRITES = setOf('up down scale watch');
 const GIT_WRITES = setOf(`add am apply bisect checkout cherry-pick clean clone commit filter-branch gc init merge mv prune pull push rebase repack replace reset restore revert rm
-  switch update-index update-ref write-tree lfs sparse-checkout`);
+  switch update-index update-ref write-tree lfs sparse-checkout stage read-tree checkout-index pack-refs prune-packed fast-import unpack-objects unpack-file index-pack mktree mktag
+  commit-tree update-server-info maintenance subtree quiltimport send-email imap-send svn p4 cvsimport cvsserver cvsexportcommit archimport instaweb gui citool daemon bugreport diagnose
+  filter-repo difftool mergetool merge-index merge-one-file merge-octopus merge-ours merge-recursive merge-resolve merge-subtree for-each-repo remote-ext remote-fd credential-store
+  credential-cache shell receive-pack http-push replay backfill scalar history`);
 const SERVICE_READS = setOf('status');
 const UFW_READS = setOf('status show version app');
 const ZIP7_WRITES = setOf('a d e x u rn');
 const IP_WRITES = setOf('add del delete set flush replace change append prepend');
 const NFT_WRITES = setOf('add create insert replace delete destroy flush reset rename import');
-const REDIS_WRITES = /^(?:(?:set|setex|setnx|mset|getset|getdel|append|del|unlink|expire|persist|rename|move|copy|restore|incr|decr|[lr]push|[lr]pop|lset|lrem|ltrim|hset|hdel|hmset|sadd|srem|spop|zadd|zrem|xadd|xdel|xtrim|flushall|flushdb|shutdown|save|bgsave|bgrewriteaof|replicaof|slaveof|failover|debug|eval|evalsha|migrate|swapdb|publish)(?:\s|$)|(?:config|acl|script|client|cluster|module|function)\s+(?:set|rewrite|resetstat|setuser|deluser|load|save|flush|kill|reset|failover|forget|meet|unload|delete|restore)\b)/i;
+const REDIS_WRITES = /^(?:(?:p?setex|[mh]?setnx|m?set|msetnx|setbit|setrange|bitop|bitfield|getset|getdel|getex|append|del|unlink|p?expire(?:at)?|persist|renamenx|rename|move|copy|restore|(?:incr|decr)(?:by|byfloat)?|[lr]pushx?|[lr]pop|b[lr]pop|b?lm?pop|b?rpoplpush|b?lmove|linsert|lset|lrem|ltrim|hset|hdel|hmset|hincrby(?:float)?|sadd|srem|spop|smove|s(?:diff|inter|union)store|zadd|zrem\w*|zincrby|b?z(?:m?pop|popmin|popmax)|z(?:diff|inter|union|range)store|geoadd|geosearchstore|pfadd|pfmerge|xadd|xdel|xtrim|xack|xgroup|xclaim|xautoclaim|xsetid|xreadgroup|fcall|spublish|flushall|flushdb|shutdown|save|bgsave|bgrewriteaof|replicaof|slaveof|failover|debug|eval|evalsha|migrate|swapdb|publish)(?:\s|$)|(?:config|acl|script|client|cluster|module|function|latency|slowlog|memory)\s+(?:set|purge|rewrite|resetstat|setuser|deluser|load|save|flush|kill|reset|failover|forget|meet|unload|delete|restore)\b)/i;
 const DOCKER_EXEC_VALUED = ['-e', '--env', '--env-file', '-u', '--user', '-w', '--workdir', '--index', '--detach-keys'];
 
+/** The words behind the first one of `git`, `helm` or `ip` that write. */
+const GIT_OBJECT_WRITES = new Map(Object.entries({ bundle: 'create unbundle', 'commit-graph': 'write', 'multi-pack-index': 'write expire repack', reflog: 'expire delete drop write', hook: 'run', refs: 'migrate', credential: 'approve reject',
+  rerere: 'clear forget gc', remote: 'add remove rm rename set-url set-head set-branches prune update' }).map(([name, verbs]) => /** @type {[string, Set<string>]} */ ([name, setOf(verbs)])));
+const HELM_OBJECT_WRITES = new Map(Object.entries({ repo: 'add remove rm update up index', plugin: 'install add uninstall rm update up', dependency: 'update up build', dependencies: 'update up build', dep: 'update up build', registry: 'login logout' })
+  .map(([name, verbs]) => /** @type {[string, Set<string>]} */ ([name, setOf(verbs)])));
+/** The options of `git` that take a value, for the commands that can be asked what they would do: `commit -m --dry-run` commits. */
+const GIT_DRY_RUN_VALUED = new Map(Object.entries({ clean: 'e', push: 'o', commit: 'mFCctuS' }));
+const GIT_DRY_RUN_LONG = ['--exclude', '--push-option', '--receive-pack', '--exec', '--repo', '--message', '--file', '--author', '--date', '--template', '--reuse-message', '--reedit-message', '--fixup', '--squash', '--trailer', '--cleanup', '--pathspec-from-file'];
+
 /** A statement that changes data or its definition, where a statement starts. */
-const SQL_WRITES = /(?:^|;)\s*(?:insert|update|delete|drop|truncate|alter|create|grant|revoke|replace|merge|rename|call|do|load|lock|optimize|repair|vacuum|reindex|flush|kill|reset|purge|set\s+(?:global|persist|password)|copy\b(?!.*\bto\s+stdout))\b/is;
+const SQL_WRITES = /(?:^|;)\s*(?:insert|update|delete|drop|truncate|alter|create|grant|revoke|replace|merge|rename|call|do|load|lock|optimize|repair|vacuum|reindex|flush|kill|reset|purge|set\s+(?:global|persist|password)|copy\b(?![^;]*\bto\s+stdout))\b/is;
 const SQL_WITH = /(?:^|;)\s*with\b/i;
 const SQL_WRITES_INSIDE = /\b(?:insert\s+into|delete\s+from|update\s+\S+\s+set|merge\s+into)\b/i;
 /** A query written to a file, or a command for the shell. */
@@ -192,7 +207,7 @@ function afterOptions(words, valued, before) {
 /** @param {string[]} words */
 function gitWrites(words) {
   const [verb = '', ...rest] = asked('git', words);
-  const options = optionsOf(rest);
+  const options = optionsOf(rest, GIT_DRY_RUN_VALUED.get(verb), GIT_DRY_RUN_VALUED.has(verb) ? GIT_DRY_RUN_LONG : []);
   const [first = ''] = options.operands;
   if (options.given.has('--dry-run') || (options.given.has('n') && ['add', 'clean', 'mv', 'rm', 'push'].includes(verb))) return false;
   switch (verb) {
@@ -201,24 +216,24 @@ function gitWrites(words) {
     || (options.operands.length > 0 && !has(options, 'larv', ['--list', '--all', '--remotes', '--verbose', '--contains', '--no-contains', '--merged', '--no-merged', '--points-at']));
   case 'tag': return has(options, 'df', ['--delete', '--force'])
     || (options.operands.length > 0 && !has(options, 'lnv', ['--list', '--verify', '--contains', '--no-contains', '--merged', '--no-merged', '--points-at']));
-  case 'remote': return ['add', 'remove', 'rm', 'rename', 'set-url', 'set-head', 'set-branches', 'prune', 'update'].includes(first);
   case 'config': return has(options, 'e', ['--unset', '--unset-all', '--add', '--replace-all', '--edit', '--rename-section', '--remove-section'])
     || ['set', 'unset', 'edit', 'rename-section', 'remove-section'].includes(first)
     || (options.operands.length > 1 && !['get', 'list'].includes(first) && !has(options, 'l', ['--get', '--get-all', '--get-regexp', '--get-urlmatch', '--list']));
   case 'worktree': return first !== 'list';
   case 'submodule': return options.operands.length > 0 && !['status', 'summary'].includes(first);
   case 'notes': return options.operands.length > 0 && !['list', 'show'].includes(first);
-  case 'reflog': return ['expire', 'delete'].includes(first);
-  default: return GIT_WRITES.has(verb);
+  case 'format-patch': return !options.given.has('--stdout');
+  case 'merge-file': return !has(options, 'p', ['--stdout']);
+  case 'symbolic-ref': return options.operands.length > 1;
+  // Alone, it records how the conflicts at hand were settled.
+  case 'rerere': return first === '' || /** @type {Set<string>} */ (GIT_OBJECT_WRITES.get(verb)).has(first);
+  default: return GIT_WRITES.has(verb) || GIT_OBJECT_WRITES.get(verb)?.has(first) === true;
   }
 }
 
 /** @param {string[]} words */
 function tarWrites(words) {
-  // The first word can hold the letters without a hyphen, and the values of all of them then follow it.
-  const bare = words.length > 0 && !words[0].startsWith('-');
-  const options = bare ? optionsOf(words.slice(1), 'fCTXbHIKNVLg', ['--file']) : optionsOf(words, 'fCTXbHIKNVLg', ['--file']);
-  if (bare) for (const letter of words[0]) options.given.set(letter, letter === 'f' ? words.slice(1, 2) : []);
+  const options = optionsOf(tarWords(words), 'fFCTXbHIKNVLg', ['--file']);
   if (has(options, 'ruA', ['--append', '--update', '--catenate', '--concatenate', '--delete'])) return true;
   if (has(options, 'x', ['--extract', '--get'])) return !has(options, 'O', ['--to-stdout']);
   if (!has(options, 'c', ['--create'])) return false;
@@ -268,7 +283,14 @@ const BY_OPTIONS = new Map(Object.entries({
   nft: words => { const options = optionsOf(words, 'fID'); return !has(options, 'c', ['--check']) && (has(options, 'f', ['--file']) || NFT_WRITES.has(options.operands[0])); },
   ufw: words => { const [verb] = optionsOf(words).operands; return verb !== undefined && !UFW_READS.has(verb) && !words.includes('--dry-run'); },
   'firewall-cmd': words => words.some(word => /^--(?:add|remove|set|change|new|delete|load|reload|complete-reload|runtime-to-permanent|panic-o)/.test(word)),
-  ip: words => IP_WRITES.has(asked('ip', words)[1]),
+  ip: words => {
+    if (words.some(word => /^-b(?:a|at|atc|atch)?$/.test(word))) return true;
+    const [object = '', ...verbs] = asked('ip', words);
+    // A verb can be cut short. `s` is `set` to a link or a namespace, and `show` to the others.
+    const verb = (/^x/.test(object) ? verbs[1] : verbs[0]) ?? '';
+    if (verb === '' || (/^(?:s|sh|sho|show|showdump|stats)$/.test(verb) && !(verb === 's' && /^(?:l|net)/.test(object)))) return false;
+    return [...IP_WRITES].some(each => each.startsWith(verb)) || verb === 'deleteall';
+  },
   ifconfig: words => optionsOf(words).operands.length > 1,
   route: words => ['add', 'del', 'delete', 'change', 'flush'].includes(optionsOf(words, 'A').operands[0]),
   hostname: words => { const options = optionsOf(words, 'F', ['--file']); return options.operands.length > 0 || has(options, 'Fb', ['--file', '--boot']); },
@@ -279,11 +301,11 @@ const BY_OPTIONS = new Map(Object.entries({
   date: words => has(optionsOf(words.filter(word => !/^-I(?:date|hours|minutes|seconds|ns)$/.test(word)), 'dfrvz', ['--date', '--file', '--reference']), 's', ['--set']),
   wipefs: words => has(optionsOf(words, 'ot'), 'ao', ['--all', '--offset']),
   fdisk: words => !has(optionsOf(words), 'lsV', ['--list']),
-  parted: words => !has(optionsOf(words), 'lv', ['--list']) && !words.includes('print'),
+  parted: words => !has(optionsOf(words, 'a'), 'lv', ['--list']) && (!words.includes('print') || words.some(word => /^(?:mk\w+|name|rescue|resizepart|rm|set|toggle|disk_\w+|type)$/.test(word))),
   'update-alternatives': words => !['--display', '--list', '--query', '--get-selections'].some(option => words.includes(option)),
   'ssh-keygen': words => !has(optionsOf(words, 'fEFt'), 'lFyB'),
   '7z': words => ZIP7_WRITES.has(words[0]),
-  dpkg: words => has(optionsOf(words), 'irP', ['--install', '--unpack', '--configure', '--remove', '--purge', '--set-selections', '--clear-selections', '--add-architecture', '--remove-architecture']),
+  dpkg: words => has(optionsOf(words, 'f'), 'irP', ['--install', '--unpack', '--configure', '--remove', '--purge', '--set-selections', '--clear-selections', '--add-architecture', '--remove-architecture']),
   rpm: words => {
     const options = optionsOf(words, '', ['--import']);
     return !has(options, 'qVKE', ['--query', '--verify', '--checksig', '--eval']) && has(options, 'iUFe', ['--install', '--upgrade', '--freshen', '--erase', '--import', '--rebuilddb', '--initdb']);
@@ -296,14 +318,14 @@ const BY_OPTIONS = new Map(Object.entries({
   yq: words => has(optionsOf(words), 'i', ['--inplace', '--in-place']),
   journalctl: words => words.some(word => /^--(?:vacuum|rotate|flush|relinquish)/.test(word)),
   dmesg: words => has(optionsOf(words, 'fln'), 'cCDEn', ['--clear', '--read-clear', '--console-off', '--console-on', '--console-level']),
-  nginx: words => has(optionsOf(words, 'scgpe'), 's'),
-  'redis-cli': words => REDIS_WRITES.test(optionsOf(words, 'hpnaurist').operands.slice(0, 2).join(' ')),
+  nginx: words => has(optionsOf(words, 'cgpe'), 's'),
+  'redis-cli': words => REDIS_WRITES.test(optionsOf(words, 'hpnauristdDX').operands.slice(0, 2).join(' ')),
   git: gitWrites,
   mysql: words => valuesWrite(optionsOf(words, 'ehPSD', ['--execute']), ['e', '--execute']),
   psql: words => valuesWrite(optionsOf(words, 'cdhpUfFRPTvoL', ['--command', '--dbname', '--host', '--port', '--username']), ['c', '--command']),
   sqlite3: words => optionsOf(words).operands.slice(1).some(sqlWrites),
   sc: words => ['stop', 'start', 'delete', 'create', 'config', 'pause', 'continue', 'failure'].includes(words.find(word => !word.startsWith('\\\\')) ?? ''),
-  reg: words => ['add', 'delete', 'import', 'copy', 'restore', 'load', 'unload'].includes(words[0]),
+  reg: words => ['add', 'delete', 'import', 'copy', 'restore', 'load', 'unload', 'export', 'save'].includes(words[0]),
   net: words => ['start', 'stop', 'pause', 'continue'].includes(words[0]) || (['user', 'localgroup', 'share', 'use'].includes(words[0]) && words.some(word => /^\/(?:add|delete|active)/i.test(word))),
   schtasks: words => words.some(word => /^\/(?:create|delete|change|run|end)$/i.test(word))
 }));
@@ -329,7 +351,7 @@ const valuesWrite = ({ given }, names) => names.some(name => (given.get(name) ??
  * @type {Map<string, [string, number]>}
  */
 const RUNNERS = new Map(Object.entries({
-  busybox: ['', 0], toybox: ['', 0], ltrace: ['aAeFlnopsuwx', 0], sshpass: ['pfdP', 0], ssh: ['BbcDEeFIiJLlmOopQRSWw', 1], unbuffer: ['', 0], script: ['', 0]
+  busybox: ['', 0], toybox: ['', 0], ltrace: ['aAeFlnopsuwx', 0], sshpass: ['pfdP', 0], ssh: ['BbcDEeFIiJLlmOopQRSWw', 1], unbuffer: ['', 0], script: ['cmEoIOBT', 1]
 }));
 
 /** What `cmd.exe` and PowerShell call the same things, on a `windows` server only. */
@@ -344,14 +366,23 @@ const FILE_FROM_THE_WEB = /\b(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm|Star
 /** @param {string} text */
 export const cmdletWrites = text => (CMDLET_WRITES.exec(text)?.[0].replace(/^[\s;&|(){}=\\]/, '') ?? (FILE_FROM_THE_WEB.test(text) ? '-OutFile' : null));
 
+/** Commands that give a variable its value, for the rest of the line or for the command they start. */
+const SETS_VARIABLES = setOf('env export declare typeset local readonly');
+/** The variables a command sets: `env A=1 git log` sets `A`, and `env grep A=1 f` sets none. @param {string} name @param {string[]} words */
+function variablesIn(name, words) {
+  if (!SETS_VARIABLES.has(name)) return [];
+  let end = 0;
+  while (end < words.length && (/^-|^[A-Za-z_]\w*\+?=/.test(words[end]) || (name === 'env' ? /^-[a-z0]*[uCP]$|^--(?:unset|chdir)$/.test(words[end - 1] ?? '') : true))) end++;
+  return words.slice(0, end).filter(word => /^[A-Za-z_]\w*\+?=/.test(word));
+}
+
 /** How many commands inside one another are followed. */
 const EXEC_DEPTH = 4;
 
 /**
  * The name of the command that writes, or null when these words only read, as far as this list knows.
  * @param {string[]} words - A command, from its name on, without quotes
- * @param {{mayWrite: (file: string) => boolean, windows?: boolean, commandsIn: (words: string[]) => string[][],
- *   commandsOf: (line: string) => string[][]}} context -
+ * @param {import('./acting-options.js').Judge & {windows?: boolean, commandsIn: (words: string[]) => string[][]}} context -
  *   `commandsIn`: where commands start in a list of words, for those a container runs; `commandsOf`: those of a line,
  *   for what `ssh` hands to the shell at the other end
  * @param {number} [depth]
@@ -374,14 +405,20 @@ export function writingCommand(words, context, depth = 0) {
     }
     return null;
   };
-  const runner = RUNNERS.get(name);
-  if (runner) {
-    const inner = afterOptions(rest, ...runner);
-    return within(name === 'ssh' ? context.commandsOf(inner.join(' ')) : context.commandsIn(inner));
+  const variable = variablesIn(name, rest).map(word => actingVariable(word, context)).find(Boolean);
+  if (variable) return variable;
+  const option = actingOption(name, rest, context);
+  if (option) return `${typed} ${option}`;
+  if (name === 'ssh') {
+    const line = sshCommand(rest).join(' ');
+    return within(context.commandsOf(line)) ?? (line && context.refuses(line) ? typed : null);
   }
+  const runner = RUNNERS.get(name);
+  if (runner) return within(context.commandsIn(afterOptions(rest, ...runner)));
   if (name === 'ip') {
-    const [object, verb, , ...inner] = asked('ip', rest);
-    if (object === 'netns' && verb === 'exec') return within(context.commandsIn(inner));
+    const [object = '', verb = '', ...inner] = asked('ip', rest);
+    // `ip -all netns exec` takes no name.
+    if (/^(?:net|v)/.test(object) && /^e(?:x|xe|xec)?$/.test(verb)) return within([...context.commandsIn(inner.slice(1)), ...(rest.some(word => /^-a/.test(word)) ? context.commandsIn(inner) : [])]);
   }
   const byOptions = BY_OPTIONS.get(name);
   if (byOptions) return byOptions(rest, context.mayWrite) ? typed : null;
@@ -397,11 +434,14 @@ export function writingCommand(words, context, depth = 0) {
     const inner = name === 'kubectl' && after.includes('--')
       ? after.slice(after.indexOf('--') + 1)
       : insideContainer(after, name === 'kubectl' ? VALUED_FIRST.get('kubectl') ?? [] : DOCKER_EXEC_VALUED);
+    const given = after.slice(0, after.length - inner.length).map(word => actingVariable(word.replace(/^(?:-e|--env=)(?=\w)/, ''), context)).find(Boolean);
+    if (given) return given;
     return within(context.commandsIn(inner));
   }
   if (name === 'brew' && verb === 'services') return /^(?:start|stop|restart|run|kill|cleanup)$/.test(after[0] ?? '') ? typed : null;
   if (compose && COMPOSE_WRITES.has(verb)) return typed;
   if (object && DOCKER_OBJECT_WRITES.has(verb)) return typed;
+  if (name === 'helm' && HELM_OBJECT_WRITES.get(verb)?.has(after[0])) return typed;
   if (name === 'kubectl') {
     if (after.some(word => /^--dry-run(?:=(?:client|server))?$/.test(word))) return null;
     const [what = ''] = optionsOf(after).operands;
