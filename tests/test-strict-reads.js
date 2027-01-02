@@ -55,7 +55,7 @@ const READ_AROUND = ['(rm -rf /srv)', 'r""m -rf /srv', 'r\\m -rf /srv', 'r${x}m 
   'GIT_PAGER=\'touch x\' git log', 'LESSOPEN=\'|touch x\' less f', 'ssh -o ProxyCommand=\'touch x\' h', 'awk \'BEGIN{system("touch x")}\'', 'awk \'{print > "x"}\' f', 'find . -fprint x', 'find . -delete', 'xargs -I{} sh -c \'touch {}\' < f', 'uniq a b', 'fc -s', 'busybox touch x', 'env -S \'touch x\''];
 check('no published way around a mode works', READ_AROUND, strict, false);
 
-const families = 'advice alias blame branch browser color core credential diff difftool fetch filter format gpg help http include log merge pack pager protocol remote sendemail submodule tar trailer uploadpack url'.split(' ');
+const families = 'advice alias blame branch browser color core credential diff difftool fetch filter format gc gpg help http include log maintenance merge pack pager protocol remote sendemail submodule tar trailer uploadpack url'.split(' ');
 check('no setting is taken by git, whatever its name', families.flatMap(name => [`git -c ${name}.x=y log`, `git -c ${name}.x='touch x' status`, `git --config-env=${name}.x=Y log`]), strict, false);
 
 // ── 3. It is the closed list, and it only refuses more ────────────────────────────

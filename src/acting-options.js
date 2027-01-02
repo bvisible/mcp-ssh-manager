@@ -237,11 +237,40 @@ function sed(words, judge) {
 
 /** Settings whose value git runs. */
 const GIT_RUNS = /^(?:core\.(?:pager|sshcommand|fsmonitor|gitproxy|askpass|alternaterefscommand)|pager\..+|diff\.(?:external|.+\.(?:textconv|command))|filter\..+\.(?:clean|smudge|process)|gpg\.(?:.+\.)?program|gpg\.ssh\.defaultkeycommand|tar\..+\.command|remote\..+\.uploadpack|merge\..+\.driver)$/;
-/** Settings that only change how git reads, compares or prints. A setting that is in neither list is refused: `alias.x=!rm` is one. */
-const GIT_READS = new RegExp(`^(?:${[
-  'advice|author|blame|branch|checkout|color|column|commit|committer|completion|feature|fetch|gc|grep|i18n|index|init|log|mailmap|maintenance|notes|pack|pretty|pull|push|rebase|rerere|safe|showbranch|ssh|stash|status|tag|transfer|url|user|versionsort'
-].join('|')})\\.|^(?:core\\.(?!hookspath$)|diff\\.|format\\.(?!outputdirectory$)|filter\\..+\\.required$|gpg\\.|help\\.(?!autocorrect$|browser$)|http\\.(?!.*savecookies$)|merge\\.|submodule\\.(?!.+\\.update$)|tar\\.umask$`
-  + '|credential\\.(?:.+\\.)?(?:username|usehttppath|interactive)$|remote\\..+\\.(?:url|fetch|tagopt|prune|prunetags|proxy|promisor|partialclonefilter|mirror)$|protocol\\.(?:version$|(?:file|git|ssh|https?)\\.allow$))');
+/**
+ * Settings that only change how git reads, compares or prints, each by its whole name: `*` is the part that the user names, as in
+ * `diff.po.xfuncname`. A setting that is not here is refused. Up to 4.10.2 whole families were let through, `gc.` among them, and
+ * `gc.recentObjectsHook` is a command (GHSA-q78v-fwgg-5h9v): a new name has to be read in git's documentation before it is added.
+ */
+const GIT_READS = new Set(Object.entries({
+  author: 'name email', committer: 'name email', user: 'name email signingkey useconfigonly', safe: 'directory barerepository',
+  core: `abbrev attributesfile autocrlf bare bigfilethreshold checkstat commentchar commentstring commitgraph compression deltabasecachelimit eol excludesfile filemode fscache ignorecase
+    logallrefupdates longpaths loosecompression multipackindex notesref packedgitlimit packedgitwindowsize precomposeunicode preloadindex protecthfs protectntfs quotepath safecrlf sparsecheckout
+    sparsecheckoutcone splitindex symlinks trustctime untrackedcache usereplacerefs warnambiguousrefs whitespace worktree`,
+  log: 'abbrevcommit date decorate diffmerges excludedecoration follow graphcolors initialdecorationset mailmap showroot showsignature',
+  diff: `algorithm autorefreshindex colormoved colormovedws context dirstat dstprefix ignoresubmodules indentheuristic interhunkcontext mnemonicprefix noprefix orderfile relative renamelimit
+    renames srcprefix statgraphwidth statnamewidth submodule suppressblankempty wordregex wserrorhighlight *.binary *.cachetextconv *.wordregex *.xfuncname`,
+  status: 'aheadbehind branch displaycommentprefix relativepaths renamelimit renames short showstash showuntrackedfiles submodulesummary',
+  blame: 'blankboundary coloring date ignorerevsfile markignoredlines markunblamablelines showemail showroot',
+  grep: 'column extendedregexp fallbacktonoindex fullname linenumber patterntype threads',
+  branch: 'autosetupmerge autosetuprebase sort *.merge *.rebase *.remote', tag: 'gpgsign sort', versionsort: 'prereleasesuffix suffix', column: 'branch status tag ui',
+  format: 'attach coverletter encodeemailheaders from notes numbered pretty signature signoff subjectprefix suffix thread useautobase',
+  i18n: 'commitencoding logoutputencoding', mailmap: 'blob file', notes: 'displayref', showbranch: 'default', stash: 'showincludeuntracked showpatch showstat',
+  fetch: 'fsckobjects negotiationalgorithm output parallel prune prunetags recursesubmodules showforcedupdates unpacklimit writecommitgraph',
+  pull: 'ff rebase', push: 'autosetupremote default followtags recursesubmodules', merge: 'conflictstyle directoryrenames renamelimit renames renormalize stat verbosity', rerere: 'autoupdate enabled',
+  commit: 'cleanup gpgsign verbose', init: 'defaultbranch', feature: 'experimental manyfiles', index: 'skiphash threads version',
+  pack: 'compression deltacachelimit deltacachesize depth packsizelimit threads window windowmemory', transfer: 'advertisesid credentialsinurl fsckobjects hiderefs unpacklimit',
+  submodule: 'fetchjobs recurse *.active *.branch *.fetchrecursesubmodules *.ignore *.shallow *.url',
+  http: ['cookiefile', 'delegation', 'emptyauth', 'extraheader', 'followredirects', 'lowspeedlimit', 'lowspeedtime', 'maxrequests', 'minsessions', 'postbuffer', 'proactiveauth', 'proxy', 'proxyauthmethod', 'sslbackend',
+    'sslcainfo', 'sslcapath', 'sslcert', 'sslcipherlist', 'sslkey', 'sslverify', 'sslversion', 'useragent', 'version'].flatMap(name => [name, `*.${name}`]).join(' '),
+  credential: 'interactive usehttppath username *.usehttppath *.username', url: '*.insteadof *.pushinsteadof', protocol: 'version file.allow git.allow ssh.allow http.allow https.allow',
+  remote: '*.fetch *.mirror *.partialclonefilter *.promisor *.proxy *.prune *.prunetags *.tagopt *.url',
+  filter: '*.required', gpg: 'format mintrustlevel ssh.allowedsignersfile ssh.revocationfile', ssh: 'variant', tar: 'umask'
+}).flatMap(([section, names]) => names.split(/\s+/).map(name => `${section}.${name}`)));
+/** Settings that are harmless when they switch something off, and start a cleaning of the repository when they do not. */
+const GIT_OFF = /^(?:gc\.(?:auto|autopacklimit|autodetach)|maintenance\.(?:auto|autodetach))$/;
+/** A colour as git takes it: names and attributes, a number or `#rrggbb`. */
+const GIT_COLOR = /^(?:(?:(?:bright)?(?:black|red|green|yellow|blue|magenta|cyan|white)|normal|default|reset|(?:no-?)?(?:bold|dim|ul|blink|reverse|italic|strike)|-1|\d{1,3}|#[0-9a-f]{3,6})(?: |$))*$/i;
 const SWITCH = /^(?:|true|false|yes|no|on|off|never|auto|always|\d+)$/i;
 
 /** Whether a setting given on the command line acts. @param {string} setting - `name=value`, or the name alone @param {Judge} judge */
@@ -257,7 +286,12 @@ function gitSetting(setting, judge) {
   if (name === 'core.hookspath') return value !== '' && value !== '/dev/null';
   if (name === 'help.autocorrect') return !/^(?:0|false|off|no|never|show|prompt)$/i.test(value);
   if (/^protocol\.(?:.+\.)?allow$/.test(name) && value.toLowerCase() === 'never') return false;
-  return !GIT_READS.test(name);
+  if (GIT_OFF.test(name)) return !/^(?:0|false|off|no)$/i.test(value);
+  if (name.startsWith('advice.')) return !SWITCH.test(value);
+  if (name.startsWith('color.')) return !SWITCH.test(value) && !GIT_COLOR.test(value);
+  // The name of a format is the user's: `pretty.short='%h %s'`. Its value is only printed.
+  if (/^pretty\.[^.]+$/.test(name)) return false;
+  return !GIT_READS.has(name) && !GIT_READS.has(name.replace(/^([^.]*)\.[\s\S]*\.([^.]*)$/, '$1.*.$2'));
 }
 
 /** @type {Spec} */

@@ -127,7 +127,7 @@ Since 4.10.2 the options of these programs are read as the programs read them: c
 after `=` or in the next word
 ([GHSA-jq5g-9j66-5q55](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-jq5g-9j66-5q55)).
 The command in an option is judged as a line of its own, and a program of the current folder or of `/tmp` is refused there, since nothing
-on the line says it is started. A setting that `git -c` is given and that is not known to be harmless is refused. The variables that hold a
+on the line says it is started. A setting that `git -c` is given is refused unless its whole name is in the list of those that only read. The variables that hold a
 command (`GIT_SSH_COMMAND`, `GIT_EXTERNAL_DIFF`, `PAGER`, `RSYNC_RSH`, `LESSOPEN`…) or name a file (`GIT_TRACE`, `HISTFILE`…) are judged
 the same way.
 

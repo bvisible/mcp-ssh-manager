@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **`readonly` let `git -c` name a command that git runs by itself**
+  ([GHSA-q78v-fwgg-5h9v](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-q78v-fwgg-5h9v), reported by @hgrgr).
+  The value of `gc.recentObjectsHook` is a command, and git 2.42 or later can run it when a fetch cleans up: where an earlier fetch had left
+  a pack of objects that nothing refers to,
+  `git -c gc.recentObjectsHook='touch x' -c gc.autoPackLimit=1 -c gc.pruneExpire=1.second.ago fetch` ran `touch x`. The settings that only change
+  how git reads or prints were listed by family, and `gc.` was one of them. Each one is now listed by its whole name. Any other is refused, those
+  of a later git included. `gc.auto`, `gc.autoPackLimit` and `maintenance.auto` pass when they switch the cleaning off: `git -c gc.auto=0 fetch`.
+  `restricted` is not concerned, unless one of its patterns allows git with any option.
+
 ### Added
 
 - **Strict reads, a switch per server: only commands known to read run, and everything else is refused.** `readonly` names what writes and
